@@ -67,7 +67,13 @@ const PLAYER_START = { x: 90, y: DOOR.y + DOOR.h / 2 };
 
 const CRIMINAL_SIZE = 28;
 const CRIMINAL_HEALTH = 2; // taser hits needed for an arrest
+const CRIMINAL_SPEED = 120; // px per second
+const CRIMINAL_DETECTION_RANGE = 170;
+const CRIMINAL_DAMAGE_RATE = 0.6; // building health per second
 const CRIMINAL_MIN_SPAWN_DISTANCE = 300; // from the player's starting point
+
+const STUN_TIME = 0.6; // seconds the player is stunned when caught
+const STUN_IMMUNITY = 2; // seconds before the player can be stunned again
 
 const TASER_SIZE = 8;
 const TASER_SPEED = 600; // px per second
@@ -84,14 +90,15 @@ const heldKeys = new Set();
 let game = null; // State of the level being played; null on the title screen.
 
 function createLevel(number) {
-  return { number, criminalCount: 3 };
+  return { number, criminalCount: 3, buildingHealth: 100 };
 }
 
 function startLevel(number) {
   const level = createLevel(number);
   game = {
     level,
-    player: { ...PLAYER_START, taserCooldown: 0 },
+    building: { health: level.buildingHealth, maxHealth: level.buildingHealth },
+    player: { ...PLAYER_START, taserCooldown: 0, stunned: 0, immune: 0 },
     criminals: Array.from({ length: level.criminalCount }, createCriminal),
     shots: [],
   };
@@ -99,7 +106,12 @@ function startLevel(number) {
 }
 
 function createCriminal() {
-  return { ...randomSpot(CRIMINAL_MIN_SPAWN_DISTANCE), health: CRIMINAL_HEALTH };
+  return {
+    ...randomSpot(CRIMINAL_MIN_SPAWN_DISTANCE),
+    health: CRIMINAL_HEALTH,
+    chasing: false,
+    damageRate: CRIMINAL_DAMAGE_RATE,
+  };
 }
 
 // A random point on the floor at least minDistance from where the player starts.
@@ -136,6 +148,7 @@ function keepOnFloor(entity, size) {
 }
 
 function movePlayer(dt) {
+  if (game.player.stunned > 0) return;
   const held = new Set([...heldKeys].map((code) => MOVE_KEYS[code]));
   const dx = held.has('right') - held.has('left');
   const dy = held.has('down') - held.has('up');
@@ -149,7 +162,7 @@ function movePlayer(dt) {
 function fireTaser(target) {
   const { player } = game;
   const range = distance(player, target);
-  if (player.taserCooldown > 0 || range === 0) return;
+  if (player.stunned > 0 || player.taserCooldown > 0 || range === 0) return;
   player.taserCooldown = TASER_COOLDOWN;
   game.shots.push({
     x: player.x,
@@ -176,10 +189,35 @@ function moveShots(dt) {
   });
 }
 
+// Each criminal either chases a nearby player or damages the building.
+function updateCriminals(dt) {
+  const { player, building } = game;
+  for (const criminal of game.criminals) {
+    const range = distance(criminal, player);
+    criminal.chasing = range < CRIMINAL_DETECTION_RANGE;
+    if (!criminal.chasing) {
+      building.health = Math.max(0, building.health - criminal.damageRate * dt);
+      continue;
+    }
+    if (range > 0) {
+      const step = Math.min(CRIMINAL_SPEED * dt, range);
+      criminal.x += ((player.x - criminal.x) / range) * step;
+      criminal.y += ((player.y - criminal.y) / range) * step;
+    }
+    if (player.immune <= 0 && overlaps(criminal, CRIMINAL_SIZE, player, PLAYER_SIZE)) {
+      player.stunned = STUN_TIME;
+      player.immune = STUN_IMMUNITY;
+    }
+  }
+}
+
 function update(dt) {
-  game.player.taserCooldown = Math.max(0, game.player.taserCooldown - dt);
+  for (const timer of ['taserCooldown', 'stunned', 'immune']) {
+    game.player[timer] = Math.max(0, game.player[timer] - dt);
+  }
   movePlayer(dt);
   moveShots(dt);
+  updateCriminals(dt);
 }
 
 function drawBuilding() {
@@ -214,7 +252,7 @@ function drawBuilding() {
 }
 
 function drawPlayer() {
-  const { x, y } = game.player;
+  const { x, y, stunned } = game.player;
   const half = PLAYER_SIZE / 2;
   ctx.fillStyle = '#2456c7';
   ctx.fillRect(x - half, y - half, PLAYER_SIZE, PLAYER_SIZE);
@@ -224,10 +262,17 @@ function drawPlayer() {
   ctx.fillRect(x - 11, y - half, 22, 8);
   ctx.fillStyle = '#ffd23f';
   ctx.fillRect(x - 3, y - half + 2, 6, 4);
+  if (stunned > 0) {
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#b3202a';
+    ctx.fillText('STUNNED', x, y + half + 12);
+  }
 }
 
 function drawCriminal(criminal) {
-  const { x, y, health } = criminal;
+  const { x, y, health, chasing } = criminal;
   const half = CRIMINAL_SIZE / 2;
   ctx.fillStyle = '#2b2b2b';
   ctx.fillRect(x - half, y - half, CRIMINAL_SIZE, CRIMINAL_SIZE);
@@ -239,6 +284,24 @@ function drawCriminal(criminal) {
     ctx.fillStyle = i < health ? '#e5484d' : '#8a8478';
     ctx.fillRect(x - 11 + i * 12, y - half - 8, 10, 4);
   }
+
+  if (chasing) {
+    ctx.fillStyle = '#b3202a';
+    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', x, y - half - 20);
+    return;
+  }
+  // Swinging sledgehammer while wrecking the building.
+  ctx.save();
+  ctx.translate(x + half, y);
+  ctx.rotate(Math.sin(performance.now() / 120) * 0.6);
+  ctx.fillStyle = '#7a5230';
+  ctx.fillRect(0, -2, 16, 4);
+  ctx.fillStyle = '#5b6068';
+  ctx.fillRect(14, -7, 8, 14);
+  ctx.restore();
 }
 
 function drawShot(shot) {
@@ -252,6 +315,20 @@ function drawHud() {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(`Level ${game.level.number}`, 20, 30);
+
+  const { health, maxHealth } = game.building;
+  const bar = { x: 420, y: 18, w: 240, h: 24 };
+  const ratio = health / maxHealth;
+  ctx.textAlign = 'right';
+  ctx.fillText('Building', bar.x - 12, 30);
+  ctx.fillStyle = '#3a3f4c';
+  ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
+  ctx.fillStyle = ratio > 0.5 ? '#2fa65a' : ratio > 0.25 ? '#e0912f' : '#e5484d';
+  ctx.fillRect(bar.x, bar.y, bar.w * ratio, bar.h);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${Math.ceil(health)} / ${maxHealth}`, bar.x + bar.w / 2, 31);
 }
 
 function draw() {

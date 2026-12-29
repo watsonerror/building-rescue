@@ -11,6 +11,8 @@ Open [`src/index.html`](src/index.html) in a desktop browser. There is nothing t
 - **Move:** WASD or arrow keys
 - **Shoot taser:** click where you want to aim; two hits arrest a criminal
 
+Criminals wreck the building until you get close, then they chase you. Getting caught stuns you briefly.
+
 ## Docs
 
 - [Layers](docs/building-rescue.layers.md) — problem statement, user journey, schema, stack
