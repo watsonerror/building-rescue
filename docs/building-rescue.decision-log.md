@@ -10,3 +10,10 @@
 | D-6 | 2026-12-28 | Criminals chase and attack the player | George selected this over stationary demolition or flee | Person: George | In effect | Layer 2 gate |
 | D-7 | 2026-12-28 | Single HTML file, Canvas API, vanilla JS | Simplest possible browser game, no build step, no dependencies | AI: Hermes (George confirmed) | In effect | Stack recommendation |
 | D-8 | 2026-12-28 | Personal GitHub repo (watsonerror/building-rescue) | Personal hobby project, not ParityGen business | Person: George (via prior context) | In effect | GitHub setup |
+| D-9 | 2026-12-29 | Side view of a four-storey building with ladders, replacing the top-down room | George said the first version didn't show a building, and selected this over a top-down floor plan | Person: George | In effect | Review of v1 |
+| D-10 | 2026-12-29 | Make the game easy to play on a phone, and improve gameplay and graphics | George asked for it. Reverses "Mobile touch controls" being out of scope | Person: George | In effect | Review of v1 |
+| D-11 | 2026-12-29 | Tag the previous version as v1.0 | George wants to compare it with the new version | Person: George | In effect | Review of v1 |
+| D-12 | 2026-12-29 | Phone controls: stick, auto-aiming TASER button, GRAB button | Aiming precisely by thumb on a small screen is hard; tapping still allows manual aim | AI: Claude (not yet reviewed by George) | In effect | v2 build |
+| D-13 | 2026-12-29 | Being caught stuns the player for 0.6 seconds | D-6 says criminals attack, but the spec did not define the attack. Added in v1 and kept | AI: Claude (not yet reviewed by George) | In effect | v1 build |
+| D-14 | 2026-12-29 | Three criminal types, two power-ups and points | George asked for better gameplay without naming features; these add variety and rewards without new controls | AI: Claude (not yet reviewed by George) | In effect | v2 build |
+| D-15 | 2026-12-29 | All graphics are drawn in code as pixel art | Keeps the single file with no dependencies (D-7) | AI: Claude (not yet reviewed by George) | In effect | v2 build |

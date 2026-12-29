@@ -63,7 +63,7 @@ All data is ephemeral (in-memory only, no persistence needed for v1).
 - Game loop via requestAnimationFrame
 - Difficulty scaling: more criminals + lower building health per level
 - Collision detection: simple AABB (axis-aligned bounding box)
-- No mobile touch controls in v1 (mouse + keyboard only)
+- Mouse and keyboard in v1; touch controls added in v2 (decision D-10)
 
 ### Findings
 
