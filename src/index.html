@@ -56,6 +56,8 @@
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const overlay = document.getElementById('overlay');
+const overlayTitle = document.getElementById('overlay-title');
+const overlayText = document.getElementById('overlay-text');
 const overlayButton = document.getElementById('overlay-button');
 
 // The building interior. The strip above it is the HUD.
@@ -93,14 +95,17 @@ const MOVE_KEYS = {
 };
 const heldKeys = new Set();
 
-let game = null; // State of the level being played; null on the title screen.
+let game = null; // State of the current level; null on the title screen.
+let playing = false; // False while the title or score screen is showing.
+let totals = { saved: 0, arrested: 0 }; // From completed levels.
 
+// Every level adds a criminal and, down to a floor, weakens the building.
 function createLevel(number) {
   return {
     number,
-    criminalCount: 3,
+    criminalCount: 2 + number,
     civilianCount: CIVILIANS_MIN + Math.floor(Math.random() * (CIVILIANS_MAX - CIVILIANS_MIN + 1)),
-    buildingHealth: 100,
+    buildingHealth: Math.max(60, 100 - 5 * (number - 1)),
   };
 }
 
@@ -115,6 +120,39 @@ function startLevel(number) {
     shots: [],
   };
   overlay.hidden = true;
+  playing = true;
+}
+
+let overlayAction = () => startLevel(1);
+let overlayShownAt = -Infinity;
+function showOverlay(title, text, buttonLabel, action) {
+  overlayTitle.textContent = title;
+  overlayText.textContent = text;
+  overlayButton.textContent = buttonLabel;
+  overlayAction = action;
+  overlayShownAt = performance.now();
+  overlay.hidden = false;
+  playing = false;
+}
+
+function levelResult() {
+  return {
+    saved: game.civilians.filter((c) => c.rescued).length,
+    arrested: game.level.criminalCount - game.criminals.length,
+  };
+}
+
+function completeLevel() {
+  const { number } = game.level;
+  const { saved, arrested } = levelResult();
+  totals.saved += saved;
+  totals.arrested += arrested;
+  showOverlay(
+    `Level ${number} complete`,
+    `People saved: ${saved} (total ${totals.saved})\n` +
+      `Criminals arrested: ${arrested} (total ${totals.arrested})`,
+    'Next level',
+    () => startLevel(number + 1));
 }
 
 function createCriminal() {
@@ -270,6 +308,7 @@ function update(dt) {
   updateCarriedCivilian();
   moveShots(dt);
   updateCriminals(dt);
+  if (game.civilians.every((c) => c.rescued)) completeLevel();
 }
 
 function drawBuilding() {
@@ -398,11 +437,10 @@ function drawHud() {
   ctx.textAlign = 'center';
   ctx.fillText(`${Math.ceil(health)} / ${maxHealth}`, bar.x + bar.w / 2, 31);
 
-  const rescued = game.civilians.filter((c) => c.rescued).length;
   ctx.fillStyle = '#f2f2f2';
   ctx.font = 'bold 20px system-ui, sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText(`Rescued ${rescued} / ${game.level.civilianCount}`, 940, 30);
+  ctx.fillText(`Rescued ${levelResult().saved} / ${game.level.civilianCount}`, 940, 30);
 }
 
 function draw() {
@@ -423,7 +461,7 @@ function frame(now) {
   // Cap the step so returning to a background tab doesn't cause a jump.
   const dt = clamp((now - lastFrame) / 1000, 0, 0.05);
   lastFrame = now;
-  if (game) update(dt);
+  if (playing) update(dt);
   draw();
   requestAnimationFrame(frame);
 }
@@ -446,12 +484,15 @@ function mousePosition(event) {
 }
 
 canvas.addEventListener('mousedown', (event) => {
-  if (!game || event.button !== 0) return;
+  if (!playing || event.button !== 0) return;
   const point = mousePosition(event);
   if (!pickUpCivilianAt(point)) fireTaser(point);
 });
 
-overlayButton.addEventListener('click', () => startLevel(1));
+overlayButton.addEventListener('click', () => {
+  // Ignore clicks meant for the game that land just as the screen appears.
+  if (performance.now() - overlayShownAt > 500) overlayAction();
+});
 requestAnimationFrame(frame);
 </script>
 </body>
