@@ -9,6 +9,7 @@ A browser-based action game where you play as a police officer arresting crimina
 Open [`src/index.html`](src/index.html) in a desktop browser. There is nothing to build or install.
 
 - **Move:** WASD or arrow keys
+- **Shoot taser:** click where you want to aim; two hits arrest a criminal
 
 ## Docs
 
