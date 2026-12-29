@@ -12,7 +12,7 @@ Open [`src/index.html`](src/index.html) in a desktop browser. There is nothing t
 - **Shoot taser:** click where you want to aim; two hits arrest a criminal
 - **Rescue:** click a nearby civilian (outlined in green) to pick them up, then walk to the exit door
 
-Criminals wreck the building until you get close, then they chase you. Getting caught stuns you briefly.
+Criminals wreck the building until you get close, then they chase you. Getting caught stuns you briefly. Rescue everyone to reach the next level, which has more criminals and a weaker building.
 
 ## Docs
 
