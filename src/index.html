@@ -75,6 +75,12 @@ const CRIMINAL_MIN_SPAWN_DISTANCE = 300; // from the player's starting point
 const STUN_TIME = 0.6; // seconds the player is stunned when caught
 const STUN_IMMUNITY = 2; // seconds before the player can be stunned again
 
+const CIVILIAN_SIZE = 24;
+const CIVILIAN_MIN_SPAWN_DISTANCE = 200; // from the player's starting point
+const CIVILIANS_MIN = 2;
+const CIVILIANS_MAX = 5;
+const PICKUP_RANGE = 70;
+
 const TASER_SIZE = 8;
 const TASER_SPEED = 600; // px per second
 const TASER_COOLDOWN = 0.4; // seconds
@@ -90,7 +96,12 @@ const heldKeys = new Set();
 let game = null; // State of the level being played; null on the title screen.
 
 function createLevel(number) {
-  return { number, criminalCount: 3, buildingHealth: 100 };
+  return {
+    number,
+    criminalCount: 3,
+    civilianCount: CIVILIANS_MIN + Math.floor(Math.random() * (CIVILIANS_MAX - CIVILIANS_MIN + 1)),
+    buildingHealth: 100,
+  };
 }
 
 function startLevel(number) {
@@ -98,8 +109,9 @@ function startLevel(number) {
   game = {
     level,
     building: { health: level.buildingHealth, maxHealth: level.buildingHealth },
-    player: { ...PLAYER_START, taserCooldown: 0, stunned: 0, immune: 0 },
+    player: { ...PLAYER_START, taserCooldown: 0, stunned: 0, immune: 0, carrying: false },
     criminals: Array.from({ length: level.criminalCount }, createCriminal),
+    civilians: Array.from({ length: level.civilianCount }, createCivilian),
     shots: [],
   };
   overlay.hidden = true;
@@ -112,6 +124,10 @@ function createCriminal() {
     chasing: false,
     damageRate: CRIMINAL_DAMAGE_RATE,
   };
+}
+
+function createCivilian() {
+  return { ...randomSpot(CIVILIAN_MIN_SPAWN_DISTANCE), pickedUp: false, rescued: false };
 }
 
 // A random point on the floor at least minDistance from where the player starts.
@@ -157,6 +173,41 @@ function movePlayer(dt) {
   game.player.x += dx * step;
   game.player.y += dy * step;
   keepOnFloor(game.player, PLAYER_SIZE);
+}
+
+function canPickUp(civilian) {
+  const { player } = game;
+  return !player.carrying && player.stunned <= 0 && !civilian.rescued &&
+    distance(civilian, player) <= PICKUP_RANGE;
+}
+
+// Picks up the civilian under the mouse, if there is one in reach.
+function pickUpCivilianAt(point) {
+  const civilian = game.civilians.find(
+    (c) => canPickUp(c) && overlaps(c, CIVILIAN_SIZE + 8, point, 0));
+  if (!civilian) return false;
+  civilian.pickedUp = true;
+  game.player.carrying = true;
+  return true;
+}
+
+function updateCarriedCivilian() {
+  const { player } = game;
+  const civilian = game.civilians.find((c) => c.pickedUp);
+  if (!civilian) return;
+  civilian.x = player.x;
+  civilian.y = player.y - 22;
+  if (isAtDoor(player)) {
+    civilian.pickedUp = false;
+    civilian.rescued = true;
+    player.carrying = false;
+  }
+}
+
+function isAtDoor(player) {
+  const half = PLAYER_SIZE / 2;
+  return player.x - half < DOOR.x + DOOR.w &&
+    player.y + half > DOOR.y && player.y - half < DOOR.y + DOOR.h;
 }
 
 function fireTaser(target) {
@@ -216,6 +267,7 @@ function update(dt) {
     game.player[timer] = Math.max(0, game.player[timer] - dt);
   }
   movePlayer(dt);
+  updateCarriedCivilian();
   moveShots(dt);
   updateCriminals(dt);
 }
@@ -304,6 +356,22 @@ function drawCriminal(criminal) {
   ctx.restore();
 }
 
+function drawCivilian(civilian) {
+  const { x, y } = civilian;
+  const half = CIVILIAN_SIZE / 2;
+  ctx.fillStyle = '#e08a2e';
+  ctx.fillRect(x - half, y - half, CIVILIAN_SIZE, CIVILIAN_SIZE);
+  ctx.fillStyle = '#f0c8a0';
+  ctx.fillRect(x - 7, y - 7, 14, 13);
+  ctx.fillStyle = '#5a3a1e';
+  ctx.fillRect(x - 9, y - half, 18, 6);
+  if (canPickUp(civilian)) {
+    ctx.strokeStyle = '#2fa65a';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x - half - 5, y - half - 5, CIVILIAN_SIZE + 10, CIVILIAN_SIZE + 10);
+  }
+}
+
 function drawShot(shot) {
   ctx.fillStyle = '#0a7cff';
   ctx.fillRect(shot.x - TASER_SIZE / 2, shot.y - TASER_SIZE / 2, TASER_SIZE, TASER_SIZE);
@@ -329,6 +397,12 @@ function drawHud() {
   ctx.font = 'bold 14px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(`${Math.ceil(health)} / ${maxHealth}`, bar.x + bar.w / 2, 31);
+
+  const rescued = game.civilians.filter((c) => c.rescued).length;
+  ctx.fillStyle = '#f2f2f2';
+  ctx.font = 'bold 20px system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(`Rescued ${rescued} / ${game.level.civilianCount}`, 940, 30);
 }
 
 function draw() {
@@ -336,8 +410,10 @@ function draw() {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   drawBuilding();
   if (!game) return;
+  game.civilians.filter((c) => !c.rescued && !c.pickedUp).forEach(drawCivilian);
   game.criminals.forEach(drawCriminal);
   drawPlayer();
+  game.civilians.filter((c) => c.pickedUp).forEach(drawCivilian);
   game.shots.forEach(drawShot);
   drawHud();
 }
@@ -371,7 +447,8 @@ function mousePosition(event) {
 
 canvas.addEventListener('mousedown', (event) => {
   if (!game || event.button !== 0) return;
-  fireTaser(mousePosition(event));
+  const point = mousePosition(event);
+  if (!pickUpCivilianAt(point)) fireTaser(point);
 });
 
 overlayButton.addEventListener('click', () => startLevel(1));
