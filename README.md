@@ -2,7 +2,11 @@
 
 A browser-based action game where you play as a police officer arresting criminals destroying a building while rescuing civilians inside.
 
-**Status:** Specs complete. Gates passed. Awaiting implementation.
+**Status:** In development.
+
+## Play
+
+Open [`src/index.html`](src/index.html) in a desktop browser. There is nothing to build or install.
 
 ## Docs
 
