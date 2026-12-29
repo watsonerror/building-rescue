@@ -2,20 +2,25 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Building Rescue</title>
 <style>
   body {
     margin: 0;
     min-height: 100vh;
+    min-height: 100dvh;
+    overscroll-behavior: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
     display: grid;
     place-items: center;
     background: #14171f;
     color: #f2f2f2;
     font-family: system-ui, sans-serif;
   }
-  #stage { position: relative; width: min(960px, 100vw); }
-  #game { display: block; width: 100%; cursor: crosshair; }
+  #stage { position: relative; width: min(960px, 100vw, 160vh); }
+  #game { display: block; width: 100%; cursor: crosshair; touch-action: none; }
   #overlay {
     position: absolute;
     inset: 0;
@@ -24,12 +29,12 @@
     align-items: center;
     justify-content: center;
     gap: 16px;
-    background: rgba(10, 12, 18, 0.85);
+    background: rgba(10, 12, 18, 0.72);
     text-align: center;
   }
   #overlay[hidden] { display: none; }
-  #overlay h1 { margin: 0; font-size: 48px; }
-  #overlay p { margin: 0; font-size: 20px; white-space: pre-line; }
+  #overlay h1 { margin: 0; font-size: clamp(30px, 7vmin, 48px); }
+  #overlay p { margin: 0; padding: 0 16px; font-size: clamp(15px, 3.4vmin, 20px); line-height: 1.4; white-space: pre-line; }
   #overlay button {
     padding: 12px 40px;
     border: 0;
@@ -38,6 +43,73 @@
     color: #14171f;
     font: bold 20px system-ui, sans-serif;
     cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  /* Touch controls: a stick for the left thumb and buttons for the right. */
+  #controls { display: none; }
+  .touch.playing #controls { display: block; }
+  #stick, #buttons {
+    position: fixed;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    touch-action: none;
+  }
+  #stick {
+    left: calc(14px + env(safe-area-inset-left));
+    width: 124px;
+    height: 124px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.16);
+    border: 2px solid rgba(255, 255, 255, 0.4);
+    box-sizing: border-box;
+  }
+  #knob {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 52px;
+    height: 52px;
+    margin: -26px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.75);
+    pointer-events: none;
+  }
+  #buttons {
+    right: calc(14px + env(safe-area-inset-right));
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  #buttons button {
+    width: 88px;
+    height: 88px;
+    border: 2px solid rgba(255, 255, 255, 0.6);
+    border-radius: 50%;
+    color: #fff;
+    font: bold 16px system-ui, sans-serif;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #fire-button { background: rgba(21, 131, 216, 0.8); }
+  #fire-button:active { background: #0c5f9f; }
+  #grab-button { background: rgba(47, 166, 90, 0.9); }
+  #grab-button:disabled { background: rgba(80, 84, 96, 0.5); color: rgba(255, 255, 255, 0.5); }
+  .touch #overlay { position: fixed; z-index: 1; }
+  .touch .keyboard-help, .touch-help, #rotate-hint { display: none; }
+  .touch .touch-help { display: inline; }
+  @media (orientation: landscape) {
+    .touch #stage { width: min(960px, calc(100vw - 190px), 160vh); }
+  }
+  @media (orientation: portrait) {
+    .touch body { place-items: start center; }
+    .touch #stage { margin-top: calc(56px + env(safe-area-inset-top)); }
+    .touch.playing #rotate-hint {
+      display: block;
+      margin: 12px 0 0;
+      text-align: center;
+      font-size: 14px;
+      opacity: 0.75;
+    }
   }
 </style>
 </head>
@@ -46,8 +118,22 @@
   <canvas id="game" width="960" height="600"></canvas>
   <div id="overlay">
     <h1 id="overlay-title">Building Rescue</h1>
-    <p id="overlay-text">Press Start</p>
+    <p id="overlay-text">Press Start
+
+<span class="keyboard-help">Move and climb ladders: WASD or arrow keys
+Fire taser: click to aim, or hold Space
+Rescue: click a nearby civilian or press E, then carry them to the exit</span><span class="touch-help">Move and climb ladders: left stick
+Fire taser: hold TASER (aims for you) or tap a criminal
+Rescue: GRAB a civilian, then carry them to the exit</span></p>
     <button id="overlay-button" type="button">Start</button>
+  </div>
+  <p id="rotate-hint">Turn your phone sideways for a bigger view</p>
+</div>
+<div id="controls">
+  <div id="stick"><div id="knob"></div></div>
+  <div id="buttons">
+    <button id="grab-button" type="button" disabled>GRAB</button>
+    <button id="fire-button" type="button">TASER</button>
   </div>
 </div>
 <script>
@@ -59,33 +145,72 @@ const overlay = document.getElementById('overlay');
 const overlayTitle = document.getElementById('overlay-title');
 const overlayText = document.getElementById('overlay-text');
 const overlayButton = document.getElementById('overlay-button');
+const stick = document.getElementById('stick');
+const knob = document.getElementById('knob');
+const fireButton = document.getElementById('fire-button');
+const grabButton = document.getElementById('grab-button');
 
-// The building interior. The strip above it is the HUD.
-const FLOOR = { x: 20, y: 70, w: 920, h: 510 };
-const DOOR = { x: 20, y: 275, w: 24, h: 100 };
-const PLAYER_SIZE = 28;
-const PLAYER_SPEED = 220; // px per second
-const PLAYER_START = { x: 90, y: DOOR.y + DOOR.h / 2 };
+// ---------- Layout and tuning ----------
 
-const CRIMINAL_SIZE = 28;
-const CRIMINAL_HEALTH = 2; // taser hits needed for an arrest
-const CRIMINAL_SPEED = 120; // px per second
-const CRIMINAL_DETECTION_RANGE = 170;
-const CRIMINAL_DAMAGE_RATE = 0.6; // building health per second
+const GROUND = 560; // y of the street and the ground floor
+const STOREYS = 4;
+const STOREY_HEIGHT = 112;
+const SLAB = 12; // floor thickness
+const WALL = 14; // outer wall thickness
+const BUILDING = { left: 150, right: 910, top: GROUND - STOREYS * STOREY_HEIGHT };
+const INSIDE = { left: BUILDING.left + WALL, right: BUILDING.right - WALL };
+const DOOR_WIDTH = 40; // the exit is at the left end of the ground floor
+
+// People are positioned by x (centre) and y (feet).
+const PERSON = { w: 26, h: 46 };
+
+const floorY = (storey) => GROUND - storey * STOREY_HEIGHT;
+const storeyOf = (y) => Math.floor((GROUND - y) / STOREY_HEIGHT);
+
+// Each ladder joins a storey to the one above it.
+const LADDERS = [[0, 330], [0, 800], [1, 230], [1, 610], [2, 420], [2, 840]]
+  .map(([storey, x]) => ({ x, bottom: floorY(storey), top: floorY(storey + 1) }));
+const LADDER_REACH = 16;
+const LADDER_ASSIST = 80; // pressing up or down walks to a ladder this close
+const CLIMB_SPEED = 170; // px per second
+
+const PLAYER_SPEED = 220;
+const PLAYER_START = { x: INSIDE.left + 70, y: GROUND };
+
+// health is the taser hits needed for an arrest; damageRate is per second.
+const CRIMINAL_TYPES = {
+  thug: { health: 2, speed: 120, damageRate: 0.6, points: 50, scale: 1 },
+  runner: { health: 1, speed: 185, damageRate: 0.4, points: 75, scale: 0.9 },
+  brute: { health: 4, speed: 80, damageRate: 1, points: 100, scale: 1.25 },
+};
+const RUNNERS_FROM_LEVEL = 2;
+const BRUTES_FROM_LEVEL = 3;
+const CRIMINAL_WANDER_SPEED = 60;
+const CRIMINAL_DETECTION_RANGE = 200;
 const CRIMINAL_MIN_SPAWN_DISTANCE = 300; // from the player's starting point
-
+const HAMMER_PERIOD = 0.8; // seconds per swing
 const STUN_TIME = 0.6; // seconds the player is stunned when caught
 const STUN_IMMUNITY = 2; // seconds before the player can be stunned again
 
-const CIVILIAN_SIZE = 24;
-const CIVILIAN_MIN_SPAWN_DISTANCE = 200; // from the player's starting point
+const CIVILIAN_MIN_SPAWN_DISTANCE = 200;
 const CIVILIANS_MIN = 2;
 const CIVILIANS_MAX = 5;
 const PICKUP_RANGE = 70;
 
 const TASER_SIZE = 8;
-const TASER_SPEED = 600; // px per second
+const TASER_SPEED = 600;
 const TASER_COOLDOWN = 0.4; // seconds
+const RAPID_COOLDOWN = 0.15;
+
+const ITEM_CHANCE = 0.4; // that an arrested criminal drops something
+const ITEM_LIFE = 12; // seconds before it disappears
+const REPAIR_AMOUNT = 15; // building health
+const RAPID_TIME = 8; // seconds
+
+const RESCUE_POINTS = 100;
+const HEALTH_BONUS = 2; // points per building health left at the end of a level
+
+const COLLAPSE_TIME = 2; // seconds of collapse before the game over screen
 
 const MOVE_KEYS = {
   KeyW: 'up', ArrowUp: 'up',
@@ -94,33 +219,137 @@ const MOVE_KEYS = {
   KeyD: 'right', ArrowRight: 'right',
 };
 const heldKeys = new Set();
+const touch = { dx: 0, dy: 0, firing: false }; // on-screen stick and taser button
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 let game = null; // State of the current level; null on the title screen.
 let playing = false; // False while the title or score screen is showing.
-let totals = { saved: 0, arrested: 0 }; // From completed levels.
+const NO_TOTALS = { saved: 0, arrested: 0, points: 0 };
+let totals = { ...NO_TOTALS }; // From completed levels.
+
+// ---------- Helpers ----------
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function random(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+function pick(list) {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function personBox(person, padding = 0) {
+  return {
+    x: person.x - PERSON.w / 2 - padding,
+    y: person.y - PERSON.h - padding,
+    w: PERSON.w + 2 * padding,
+    h: PERSON.h + 2 * padding,
+  };
+}
+
+function squareAt(point, size) {
+  return { x: point.x - size / 2, y: point.y - size / 2, w: size, h: size };
+}
+
+function boxesOverlap(a, b) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+// ---------- Levels ----------
 
 // Every level adds a criminal and, down to a floor, weakens the building.
 function createLevel(number) {
   return {
     number,
     criminalCount: 2 + number,
-    civilianCount: CIVILIANS_MIN + Math.floor(Math.random() * (CIVILIANS_MAX - CIVILIANS_MIN + 1)),
+    civilianCount: Math.floor(random(CIVILIANS_MIN, CIVILIANS_MAX + 1)),
     buildingHealth: Math.max(60, 100 - 5 * (number - 1)),
   };
 }
 
+function startNewGame() {
+  totals = { ...NO_TOTALS };
+  startLevel(1);
+}
+
 function startLevel(number) {
   const level = createLevel(number);
+  scenery = createScenery();
   game = {
     level,
+    time: 0,
+    collapse: 0, // seconds since the building started to collapse
     building: { health: level.buildingHealth, maxHealth: level.buildingHealth },
-    player: { ...PLAYER_START, taserCooldown: 0, stunned: 0, immune: 0, carrying: false },
-    criminals: Array.from({ length: level.criminalCount }, createCriminal),
-    civilians: Array.from({ length: level.civilianCount }, createCivilian),
+    player: {
+      ...PLAYER_START, ladder: null, facing: 1, moving: false,
+      taserCooldown: 0, rapid: 0, stunned: 0, immune: 0, carrying: false,
+    },
+    criminals: Array.from({ length: level.criminalCount }, (_, i) => createCriminal(criminalType(number, i))),
+    civilians: createCivilians(level.civilianCount),
+    points: 0,
     shots: [],
+    items: [],
+    particles: [],
+    popups: [],
+    shake: 0,
   };
   overlay.hidden = true;
-  playing = true;
+  setPlaying(true);
+  const news = { [RUNNERS_FROM_LEVEL]: 'Watch out: fast runners!', [BRUTES_FROM_LEVEL]: 'Watch out: tough brutes!' }[number];
+  if (news) addPopup(news, canvas.width / 2, 250, '#ffd23f', 3);
+}
+
+function setPlaying(value) {
+  playing = value;
+  document.documentElement.classList.toggle('playing', value);
+  releaseTouch();
+}
+
+function criminalType(level, index) {
+  if (index % 3 === 1 && level >= RUNNERS_FROM_LEVEL) return 'runner';
+  if (index % 3 === 2 && level >= BRUTES_FROM_LEVEL) return 'brute';
+  return 'thug';
+}
+
+function createCriminal(type) {
+  const spot = randomSpot(CRIMINAL_MIN_SPAWN_DISTANCE);
+  return {
+    ...spot, ladder: null, facing: pick([-1, 1]), moving: false,
+    type, health: CRIMINAL_TYPES[type].health, chasing: false, damageRate: CRIMINAL_TYPES[type].damageRate,
+    wanderX: spot.x, wanderTimer: random(2, 5), swing: random(0, HAMMER_PERIOD),
+  };
+}
+
+function createCivilians(count) {
+  const civilians = [];
+  while (civilians.length < count) {
+    const spot = randomSpot(CIVILIAN_MIN_SPAWN_DISTANCE);
+    if (civilians.some((other) => distance(spot, other) < 60)) continue;
+    civilians.push({
+      ...spot, facing: pick([-1, 1]), look: civilians.length % CIVILIAN_LOOKS.length,
+      pickedUp: false, rescued: false,
+    });
+  }
+  return civilians;
+}
+
+// A random place to stand at least minDistance from where the player starts.
+function randomSpot(minDistance) {
+  let spot;
+  do {
+    spot = {
+      x: random(INSIDE.left + 30, INSIDE.right - 30),
+      y: floorY(Math.floor(random(0, STOREYS))),
+    };
+  } while (distance(spot, PLAYER_START) < minDistance);
+  return spot;
 }
 
 let overlayAction = startNewGame;
@@ -132,12 +361,7 @@ function showOverlay(title, text, buttonLabel, action) {
   overlayAction = action;
   overlayShownAt = performance.now();
   overlay.hidden = false;
-  playing = false;
-}
-
-function startNewGame() {
-  totals = { saved: 0, arrested: 0 };
-  startLevel(1);
+  setPlaying(false);
 }
 
 function levelResult() {
@@ -152,48 +376,16 @@ function completeLevel() {
   const { saved, arrested } = levelResult();
   totals.saved += saved;
   totals.arrested += arrested;
+  const bonus = Math.ceil(game.building.health) * HEALTH_BONUS;
+  totals.points += game.points + bonus;
   showOverlay(
     `Level ${number} complete`,
     `People saved: ${saved} (total ${totals.saved})\n` +
-      `Criminals arrested: ${arrested} (total ${totals.arrested})`,
+      `Criminals arrested: ${arrested} (total ${totals.arrested})\n` +
+      `Building bonus: ${bonus}\n` +
+      `Score: ${totals.points}`,
     'Next level',
     () => startLevel(number + 1));
-}
-
-function createCriminal() {
-  return {
-    ...randomSpot(CRIMINAL_MIN_SPAWN_DISTANCE),
-    health: CRIMINAL_HEALTH,
-    chasing: false,
-    damageRate: CRIMINAL_DAMAGE_RATE,
-  };
-}
-
-function createCivilian() {
-  return { ...randomSpot(CIVILIAN_MIN_SPAWN_DISTANCE), pickedUp: false, rescued: false };
-}
-
-// A random point on the floor at least minDistance from where the player starts.
-function randomSpot(minDistance) {
-  const margin = 30;
-  let spot;
-  do {
-    spot = {
-      x: FLOOR.x + margin + Math.random() * (FLOOR.w - 2 * margin),
-      y: FLOOR.y + margin + Math.random() * (FLOOR.h - 2 * margin),
-    };
-  } while (distance(spot, PLAYER_START) < minDistance);
-  return spot;
-}
-
-function distance(a, b) {
-  return Math.hypot(a.x - b.x, a.y - b.y);
-}
-
-// AABB test for two squares centred on their x/y.
-function overlaps(a, aSize, b, bSize) {
-  const reach = (aSize + bSize) / 2;
-  return Math.abs(a.x - b.x) < reach && Math.abs(a.y - b.y) < reach;
 }
 
 function gameOver() {
@@ -202,32 +394,70 @@ function gameOver() {
     'Game over',
     `The building was destroyed on level ${game.level.number}.\n` +
       `People saved: ${totals.saved + saved}\n` +
-      `Criminals arrested: ${totals.arrested + arrested}`,
+      `Criminals arrested: ${totals.arrested + arrested}\n` +
+      `Final score: ${totals.points + game.points}`,
     'Restart from level 1',
     startNewGame);
 }
 
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value));
+// ---------- Movement ----------
+
+// Walks along the floor or climbs a ladder. dx and dy are -1, 0 or 1.
+function move(person, dx, dy, speed, dt) {
+  const before = { x: person.x, y: person.y };
+  if (!person.ladder && dy) {
+    person.ladder = LADDERS.find((ladder) =>
+      Math.abs(ladder.x - person.x) <= LADDER_REACH &&
+      person.y === (dy < 0 ? ladder.bottom : ladder.top)) || null;
+  }
+  if (person.ladder) {
+    const { x, top, bottom } = person.ladder;
+    person.x += clamp(x - person.x, -speed * dt, speed * dt);
+    person.y = clamp(person.y + dy * CLIMB_SPEED * dt, top, bottom);
+    if (person.y === top || person.y === bottom) person.ladder = null;
+  } else {
+    const half = PERSON.w / 2;
+    person.x = clamp(person.x + dx * speed * dt, INSIDE.left + half, INSIDE.right - half);
+    if (dx) person.facing = dx;
+  }
+  person.moving = person.x !== before.x || person.y !== before.y;
 }
 
-// Entity x/y is the centre of a square with the given size.
-function keepOnFloor(entity, size) {
-  entity.x = clamp(entity.x, FLOOR.x + size / 2, FLOOR.x + FLOOR.w - size / 2);
-  entity.y = clamp(entity.y, FLOOR.y + size / 2, FLOOR.y + FLOOR.h - size / 2);
+// The closest ladder going up (dy < 0) or down from the person's floor.
+function nearestLadder(person, dy) {
+  return LADDERS
+    .filter((l) => person.y === (dy < 0 ? l.bottom : l.top))
+    .sort((a, b) => Math.abs(a.x - person.x) - Math.abs(b.x - person.x))[0];
+}
+
+// The next direction to press to get from a person to a target.
+function directionTo(person, target) {
+  const towards = (x, tolerance) => (Math.abs(x - person.x) <= tolerance ? 0 : Math.sign(x - person.x));
+  if (person.ladder) return { dx: 0, dy: Math.sign(target.y - person.y) || -1 };
+  if (target.y === person.y) return { dx: towards(target.x, 6), dy: 0 };
+
+  const dy = Math.sign(target.y - person.y);
+  const ladder = nearestLadder(person, dy);
+  const dx = towards(ladder.x, LADDER_REACH - 4);
+  return dx ? { dx, dy: 0 } : { dx: 0, dy };
 }
 
 function movePlayer(dt) {
-  if (game.player.stunned > 0) return;
+  const { player } = game;
+  player.moving = false;
+  if (player.stunned > 0) return;
   const held = new Set([...heldKeys].map((code) => MOVE_KEYS[code]));
-  const dx = held.has('right') - held.has('left');
-  const dy = held.has('down') - held.has('up');
-  if (!dx && !dy) return;
-  const step = (PLAYER_SPEED * dt) / Math.hypot(dx, dy); // same speed on diagonals
-  game.player.x += dx * step;
-  game.player.y += dy * step;
-  keepOnFloor(game.player, PLAYER_SIZE);
+  let dx = clamp(held.has('right') - held.has('left') + touch.dx, -1, 1);
+  const dy = clamp(held.has('down') - held.has('up') + touch.dy, -1, 1);
+  if (dy && !dx && !player.ladder) {
+    const ladder = nearestLadder(player, dy);
+    const offset = ladder ? ladder.x - player.x : Infinity;
+    if (Math.abs(offset) <= LADDER_ASSIST) dx = Math.sign(offset);
+  }
+  move(player, dx, dy, PLAYER_SPEED, dt);
 }
+
+// ---------- Rescuing ----------
 
 function canPickUp(civilian) {
   const { player } = game;
@@ -236,240 +466,964 @@ function canPickUp(civilian) {
 }
 
 // Picks up the civilian under the mouse, if there is one in reach.
-function pickUpCivilianAt(point) {
-  const civilian = game.civilians.find(
-    (c) => canPickUp(c) && overlaps(c, CIVILIAN_SIZE + 8, point, 0));
+function pickUpCivilianAt(point, padding = 6) {
+  return pickUp(game.civilians.find(
+    (c) => canPickUp(c) && boxesOverlap(personBox(c, padding), squareAt(point, 1))));
+}
+
+function pickUpNearestCivilian() {
+  return pickUp(game.civilians.filter(canPickUp)
+    .sort((a, b) => distance(a, game.player) - distance(b, game.player))[0]);
+}
+
+function pickUp(civilian) {
   if (!civilian) return false;
   civilian.pickedUp = true;
   game.player.carrying = true;
   return true;
 }
 
-function updateCarriedCivilian() {
+function updateCivilians(dt) {
   const { player } = game;
-  const civilian = game.civilians.find((c) => c.pickedUp);
-  if (!civilian) return;
-  civilian.x = player.x;
-  civilian.y = player.y - 22;
-  if (isAtDoor(player)) {
-    civilian.pickedUp = false;
-    civilian.rescued = true;
-    player.carrying = false;
+  for (const civilian of game.civilians) {
+    if (civilian.pickedUp) {
+      civilian.x = player.x;
+      civilian.y = player.y;
+      if (!isAtDoor(player)) continue;
+      civilian.pickedUp = false;
+      civilian.rescued = true;
+      civilian.facing = -1;
+      player.carrying = false;
+      game.points += RESCUE_POINTS;
+      addPopup(`SAVED! +${RESCUE_POINTS}`, player.x + 40, player.y - 70, '#7dffa8');
+      burst(player.x, player.y - 40, 24, ['#ffd23f', '#7dffa8', '#6cc7ff', '#ff8fa3'], 180);
+    } else if (civilian.rescued && civilian.x > AMBULANCE_X) {
+      civilian.x -= PLAYER_SPEED * dt; // runs to the ambulance
+    }
   }
 }
 
-function isAtDoor(player) {
-  const half = PLAYER_SIZE / 2;
-  return player.x - half < DOOR.x + DOOR.w &&
-    player.y + half > DOOR.y && player.y - half < DOOR.y + DOOR.h;
+function isAtDoor(person) {
+  return person.y === GROUND && person.x - PERSON.w / 2 < INSIDE.left + DOOR_WIDTH;
 }
+
+// ---------- Taser ----------
 
 function fireTaser(target) {
   const { player } = game;
-  const range = distance(player, target);
+  const from = { x: player.x, y: player.y - 26 };
+  const range = distance(from, target);
   if (player.stunned > 0 || player.taserCooldown > 0 || range === 0) return;
-  player.taserCooldown = TASER_COOLDOWN;
+  player.taserCooldown = player.rapid > 0 ? RAPID_COOLDOWN : TASER_COOLDOWN;
+  if (target.x !== from.x) player.facing = Math.sign(target.x - from.x);
   game.shots.push({
-    x: player.x,
-    y: player.y,
-    vx: ((target.x - player.x) / range) * TASER_SPEED,
-    vy: ((target.y - player.y) / range) * TASER_SPEED,
+    ...from,
+    vx: ((target.x - from.x) / range) * TASER_SPEED,
+    vy: ((target.y - from.y) / range) * TASER_SPEED,
   });
 }
 
-function isOnFloor(point) {
-  return point.x > FLOOR.x && point.x < FLOOR.x + FLOOR.w &&
-    point.y > FLOOR.y && point.y < FLOOR.y + FLOOR.h;
+// Aims at the closest criminal the player has a clear shot at, or straight ahead.
+function fireAtNearestCriminal() {
+  const { player } = game;
+  const from = { x: player.x, y: player.y - 26 };
+  const target = game.criminals
+    .map((c) => ({ x: c.x, y: c.y - 24 }))
+    .filter((point) => hasClearShot(from, point))
+    .sort((a, b) => distance(from, a) - distance(from, b))[0];
+  fireTaser(target || { x: from.x + player.facing * 100, y: from.y });
+}
+
+function hasClearShot(from, to) {
+  const steps = Math.ceil(distance(from, to) / 8);
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    if (isBlocked({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t })) return false;
+  }
+  return true;
+}
+
+// Walls, the roof and floors stop shots. Ladder openings let them through.
+function isBlocked(point) {
+  if (point.x < INSIDE.left || point.x > INSIDE.right) return true;
+  if (point.y > GROUND || point.y < BUILDING.top + SLAB) return true;
+  for (let storey = 1; storey < STOREYS; storey++) {
+    const top = floorY(storey);
+    if (point.y < top || point.y > top + SLAB) continue;
+    return !LADDERS.some((l) => l.top === top && Math.abs(l.x - point.x) < 20);
+  }
+  return false;
 }
 
 function moveShots(dt) {
+  const steps = Math.ceil((TASER_SPEED * dt) / 8); // small steps so shots can't skip a floor
   game.shots = game.shots.filter((shot) => {
-    shot.x += shot.vx * dt;
-    shot.y += shot.vy * dt;
-    const hit = game.criminals.find((c) => overlaps(shot, TASER_SIZE, c, CRIMINAL_SIZE));
-    if (!hit) return isOnFloor(shot);
-    hit.health -= 1;
-    if (hit.health <= 0) game.criminals.splice(game.criminals.indexOf(hit), 1); // arrested
+    for (let i = 0; i < steps; i++) {
+      shot.x += (shot.vx * dt) / steps;
+      shot.y += (shot.vy * dt) / steps;
+      const hit = game.criminals.find((c) => boxesOverlap(squareAt(shot, TASER_SIZE), personBox(c)));
+      if (hit) {
+        hitCriminal(hit, shot);
+        return false;
+      }
+      if (isBlocked(shot)) {
+        burst(shot.x, shot.y, 4, ['#9be7ff'], 80);
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+function hitCriminal(criminal, shot) {
+  criminal.health -= 1;
+  burst(shot.x, shot.y, 14, ['#fff6a8', '#9be7ff', '#ffffff'], 200);
+  if (criminal.health > 0) return;
+  game.criminals.splice(game.criminals.indexOf(criminal), 1);
+  const { points } = CRIMINAL_TYPES[criminal.type];
+  game.points += points;
+  addPopup(`ARRESTED! +${points}`, criminal.x, criminal.y - 60, '#9be7ff');
+  if (Math.random() < ITEM_CHANCE) dropItem(criminal);
+}
+
+// ---------- Power-ups ----------
+
+function dropItem(criminal) {
+  game.items.push({
+    x: criminal.x,
+    y: criminal.ladder ? criminal.ladder.bottom : criminal.y,
+    type: pick(['repair', 'rapid']),
+    life: ITEM_LIFE,
+  });
+}
+
+function updateItems(dt) {
+  const { player, building } = game;
+  game.items = game.items.filter((item) => {
+    item.life -= dt;
+    if (!boxesOverlap(personBox(item), personBox(player))) return item.life > 0;
+    if (item.type === 'repair') {
+      building.health = Math.min(building.maxHealth, building.health + REPAIR_AMOUNT);
+      addPopup(`REPAIRED +${REPAIR_AMOUNT}`, player.x, player.y - 80, '#7dffa8');
+    } else {
+      player.rapid = RAPID_TIME;
+      addPopup('RAPID TASER!', player.x, player.y - 80, '#ffd23f');
+    }
+    burst(item.x, item.y - 20, 16, ['#ffffff', '#ffd23f', '#7dffa8'], 160);
     return false;
   });
 }
 
-// Each criminal either chases a nearby player or damages the building.
+// ---------- Criminals ----------
+
+// Each criminal either chases a nearby player or damages the building. They
+// notice the player on their own floor, then follow up and down ladders.
 function updateCriminals(dt) {
   const { player, building } = game;
   for (const criminal of game.criminals) {
-    const range = distance(criminal, player);
-    criminal.chasing = range < CRIMINAL_DETECTION_RANGE;
-    if (!criminal.chasing) {
+    const { speed } = CRIMINAL_TYPES[criminal.type];
+    const inRange = distance(criminal, player) < CRIMINAL_DETECTION_RANGE;
+    criminal.chasing = inRange && (criminal.chasing || criminal.y === player.y);
+
+    if (criminal.chasing) {
+      const { dx, dy } = directionTo(criminal, player);
+      move(criminal, dx, dy, speed, dt);
+      if (player.immune <= 0 && boxesOverlap(personBox(criminal), personBox(player))) {
+        player.stunned = STUN_TIME;
+        player.immune = STUN_IMMUNITY;
+      }
+    } else if (criminal.ladder) {
+      move(criminal, 0, 1, speed, dt); // climb back down to a floor first
+    } else {
       building.health = Math.max(0, building.health - criminal.damageRate * dt);
-      continue;
-    }
-    if (range > 0) {
-      const step = Math.min(CRIMINAL_SPEED * dt, range);
-      criminal.x += ((player.x - criminal.x) / range) * step;
-      criminal.y += ((player.y - criminal.y) / range) * step;
-    }
-    if (player.immune <= 0 && overlaps(criminal, CRIMINAL_SIZE, player, PLAYER_SIZE)) {
-      player.stunned = STUN_TIME;
-      player.immune = STUN_IMMUNITY;
+      wreck(criminal, dt);
     }
   }
+}
+
+// Swings a hammer, moving to a new place on the same floor now and then.
+function wreck(criminal, dt) {
+  criminal.wanderTimer -= dt;
+  if (criminal.wanderTimer <= 0) {
+    criminal.wanderTimer = random(3, 6);
+    criminal.wanderX = clamp(criminal.x + random(-160, 160), INSIDE.left + 30, INSIDE.right - 30);
+  }
+  const offset = criminal.wanderX - criminal.x;
+  move(criminal, Math.abs(offset) > 6 ? Math.sign(offset) : 0, 0, CRIMINAL_WANDER_SPEED, dt);
+  if (criminal.moving) return;
+  criminal.swing += dt;
+  if (criminal.swing >= HAMMER_PERIOD) {
+    criminal.swing -= HAMMER_PERIOD;
+    burst(criminal.x + criminal.facing * 32, criminal.y - 14, 6, ['#d8cbb8', '#a89a86', '#8a6a55'], 90);
+  }
+}
+
+// ---------- Effects ----------
+
+function burst(x, y, count, colors, speed) {
+  for (let i = 0; i < count; i++) {
+    const angle = random(0, Math.PI * 2);
+    const v = random(0.3, 1) * speed;
+    const life = random(0.3, 0.8);
+    game.particles.push({
+      x, y, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v - 40,
+      gravity: 400, size: random(2, 5), color: pick(colors), life, maxLife: life,
+    });
+  }
+}
+
+function puff(x, y, size, color) {
+  const life = random(0.8, 1.6);
+  game.particles.push({
+    x, y, vx: random(-20, 20), vy: random(-50, -20),
+    gravity: 0, size, color, life, maxLife: life,
+  });
+}
+
+function addPopup(text, x, y, color, life = 1) {
+  game.popups.push({ text, x: clamp(x, 90, canvas.width - 90), y, color, life });
+}
+
+function updateEffects(dt) {
+  game.shake = Math.max(0, game.shake - dt);
+  for (const p of game.particles) {
+    p.vy += p.gravity * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.life -= dt;
+  }
+  game.particles = game.particles.filter((p) => p.life > 0);
+  for (const popup of game.popups) {
+    popup.y -= 30 * dt;
+    popup.life -= dt;
+  }
+  game.popups = game.popups.filter((popup) => popup.life > 0);
+}
+
+// Damage appears one piece at a time as the building loses health.
+function updateDamage(dt) {
+  const ratio = game.building.health / game.building.maxHealth;
+  for (const item of scenery.damage) {
+    if (!item.visible && ratio < item.threshold) {
+      item.visible = true;
+      game.shake = 0.2;
+      burst(item.x, item.y, 12, ['#d8cbb8', '#a89a86', '#8a6a55'], 140);
+    } else if (item.visible && ratio > item.threshold) {
+      item.visible = false; // patched up by a repair kit
+    }
+    if (item.visible && item.type === 'fire' && Math.random() < dt * 3) {
+      puff(item.x, item.y - 26, random(5, 10), '#3b3b42');
+    }
+  }
+}
+
+function updateCollapse(dt) {
+  game.collapse += dt;
+  game.shake = 0.2;
+  for (let i = 0; i < 4; i++) {
+    puff(random(BUILDING.left - 40, BUILDING.right + 30), GROUND - random(0, 90),
+      random(16, 40), pick(['#b8aa98', '#958876', '#cfc3b2']));
+  }
+  if (game.collapse >= COLLAPSE_TIME) gameOver();
 }
 
 function update(dt) {
-  for (const timer of ['taserCooldown', 'stunned', 'immune']) {
+  game.time += dt;
+  if (game.collapse > 0) {
+    updateCollapse(dt);
+    return;
+  }
+  for (const timer of ['taserCooldown', 'rapid', 'stunned', 'immune']) {
     game.player[timer] = Math.max(0, game.player[timer] - dt);
   }
   movePlayer(dt);
-  updateCarriedCivilian();
+  if (touch.firing || heldKeys.has('Space')) fireAtNearestCriminal();
+  updateCivilians(dt);
   moveShots(dt);
   updateCriminals(dt);
-  if (game.building.health <= 0) gameOver();
+  updateItems(dt);
+  updateDamage(dt);
+  grabButton.disabled = !game.civilians.some(canPickUp);
+  if (game.building.health <= 0) updateCollapse(dt);
   else if (game.civilians.every((c) => c.rescued)) completeLevel();
 }
 
-function drawBuilding() {
-  ctx.fillStyle = '#6b4a3a';
-  ctx.fillRect(FLOOR.x - 12, FLOOR.y - 12, FLOOR.w + 24, FLOOR.h + 24);
-  ctx.fillStyle = '#d9d2c3';
-  ctx.fillRect(FLOOR.x, FLOOR.y, FLOOR.w, FLOOR.h);
-  ctx.strokeStyle = '#c9c1b0';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = FLOOR.x + 46; x < FLOOR.x + FLOOR.w; x += 46) {
-    ctx.moveTo(x, FLOOR.y);
-    ctx.lineTo(x, FLOOR.y + FLOOR.h);
+// ---------- Sprites ----------
+
+// Pixel art, facing right. Each letter is a colour in the sprite's palette.
+const PIXEL = 3;
+const LEGS = {
+  stand: ['..PPP.PPP...', '..PP...PP...', '..PP...PP...', '..SSS..SSS..'],
+  stride: ['..PPPPPPP...', '.PPP...PPP..', '.PP.....PP..', '.SSS....SSS.'],
+  pass: ['...PPPPP....', '....PPPP....', '....PPPP....', '....SSSSS...'],
+};
+const OFFICER_ART = [
+  '...HHHHH....',
+  '..HHHHHHH...',
+  '..HHHYHHHHH.',
+  '..hssssss...',
+  '..hssseses..',
+  '..sssssss...',
+  '...sssss....',
+  '..BBBBBBB...',
+  '.BBBBBYBBB..',
+  '.BbBBBBBbB..',
+  '.sbBBBBBbs..',
+  '..KKKYKKK...',
+];
+const CRIMINAL_ART = [
+  '...DDDDD....',
+  '..DDDDDDD...',
+  '..DDDDDDD...',
+  '..sssssss...',
+  '..ssseses...',
+  '..RRRRRRR...',
+  '...RRRRR....',
+  '..WWWWWWW...',
+  '.DDDDDDDDD..',
+  '.WWWWWWWWW..',
+  '.sDDDDDDDs..',
+  '..WWWWWWW...',
+];
+const CIVILIAN_ART = [
+  '...hhhhh....',
+  '..hhhhhhh...',
+  '..hhhhhhh...',
+  '..hhsssss...',
+  '..hssseses..',
+  '..sssssss...',
+  '...sssss....',
+  '..TTTTTTT...',
+  '.TTTTTTTTT..',
+  '.TtTTTTTtT..',
+  '.stTTTTTts..',
+  '..TTTTTTT...',
+];
+const CIVILIAN_LOOKS = [
+  { h: '#5a3418', s: '#f0c8a0', T: '#ff9a3c', t: '#d9761c', P: '#3f5573' },
+  { h: '#1f1a1a', s: '#8d5a3a', T: '#f7d154', t: '#d1a92a', P: '#5b4a72' },
+  { h: '#c9762f', s: '#f6d5b5', T: '#ff7f9d', t: '#d9587a', P: '#4a5a4a' },
+  { h: '#d8d4cc', s: '#e0b48c', T: '#f2f2f2', t: '#c4c4c4', P: '#6b5340' },
+];
+
+function makeSprite(art, palette) {
+  const colors = { e: '#1b1b22', S: '#1b1b22', ...palette };
+  const frames = {};
+  for (const [name, legs] of Object.entries(LEGS)) {
+    const sprite = document.createElement('canvas');
+    sprite.width = 12 * PIXEL;
+    sprite.height = 16 * PIXEL;
+    const c = sprite.getContext('2d');
+    [...art, ...legs].forEach((row, y) => [...row].forEach((key, x) => {
+      if (key === '.') return;
+      c.fillStyle = colors[key];
+      c.fillRect(x * PIXEL, y * PIXEL, PIXEL, PIXEL);
+    }));
+    frames[name] = sprite;
   }
-  for (let y = FLOOR.y + 51; y < FLOOR.y + FLOOR.h; y += 51) {
-    ctx.moveTo(FLOOR.x, y);
-    ctx.lineTo(FLOOR.x + FLOOR.w, y);
+  return frames;
+}
+
+const OFFICER = makeSprite(OFFICER_ART, {
+  H: '#16307a', Y: '#ffd23f', h: '#3a2415', s: '#f0c8a0', B: '#2f62d9', b: '#1f47a8', K: '#15151c', P: '#1c3170',
+});
+const CRIMINALS = {
+  thug: makeSprite(CRIMINAL_ART, { D: '#1d1d24', s: '#f0c8a0', R: '#d3222f', W: '#e8e4da', P: '#2d2d38' }),
+  runner: makeSprite(CRIMINAL_ART, { D: '#5b1f86', s: '#d9a57c', R: '#f2c230', W: '#7d35b3', P: '#2a1640' }),
+  brute: makeSprite(CRIMINAL_ART, { D: '#5e1218', s: '#c98f68', R: '#17171c', W: '#8f1f28', P: '#241012' }),
+};
+const CIVILIANS = CIVILIAN_LOOKS.map((look) => makeSprite(CIVILIAN_ART, look));
+
+function drawSprite(frames, person, scale = 1) {
+  let frame = 'stand';
+  if (person.moving) frame = Math.floor(game.time * 9) % 2 ? 'stride' : 'pass';
+  const image = frames[frame];
+  ctx.save();
+  ctx.translate(Math.round(person.x), Math.round(person.y));
+  ctx.scale(person.facing * scale, scale);
+  ctx.drawImage(image, -image.width / 2 + PIXEL / 2, -image.height);
+  ctx.restore();
+}
+
+// ---------- Scenery ----------
+
+const AMBULANCE_X = 60;
+const WALLPAPERS = ['#b59a7a', '#7fa08c', '#8c9cb8', '#b08a94'];
+const FURNITURE = [drawDesk, drawSofa, drawPlant, drawShelf, drawLamp];
+const WINDOW = { w: 46, h: 44 };
+
+const sky = paint(drawSky);
+let scenery = createScenery();
+
+function paint(drawing) {
+  const layer = document.createElement('canvas');
+  layer.width = canvas.width;
+  layer.height = canvas.height;
+  drawing(layer.getContext('2d'));
+  return layer;
+}
+
+// The building and the damage it will take, different for each level.
+function createScenery() {
+  const windows = [];
+  for (let storey = 0; storey < STOREYS; storey++) {
+    for (let x = 270; x < INSIDE.right - 60; x += 120) {
+      windows.push({ x, y: floorY(storey) - 60 });
+    }
+  }
+  return {
+    building: paint((c) => drawBuilding(c, windows)),
+    damage: createDamage(windows),
+  };
+}
+
+function createDamage(windows) {
+  const place = () => ({
+    x: random(INSIDE.left + 30, INSIDE.right - 30),
+    y: floorY(Math.floor(random(0, STOREYS))),
+    visible: false,
+  });
+  const damage = [];
+  for (let i = 0; i < 24; i++) {
+    const spot = place();
+    damage.push({ ...spot, type: 'crack', y: spot.y - random(30, 80), threshold: 0.97 - i * 0.038, lines: crackLines() });
+  }
+  for (let i = 0; i < 6; i++) {
+    const spot = place();
+    damage.push({ ...spot, type: 'hole', y: spot.y - random(45, 62), threshold: 0.7 - i * 0.11, points: raggedCircle(random(16, 26)) });
+  }
+  for (let i = 0; i < 9; i++) {
+    damage.push({ ...place(), type: 'fire', threshold: 0.62 - i * 0.065, size: random(0.8, 1.3) });
+  }
+  for (const w of windows) {
+    damage.push({ ...w, type: 'window', threshold: random(0.15, 0.92), lines: crackLines(), visible: false });
+  }
+  const order = ['hole', 'crack', 'window', 'fire']; // drawn back to front
+  return damage.sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
+}
+
+function crackLines() {
+  return Array.from({ length: 4 }, () => {
+    let angle = random(0, Math.PI * 2);
+    let point = { x: 0, y: 0 };
+    return Array.from({ length: 4 }, () => {
+      angle += random(-0.7, 0.7);
+      point = { x: point.x + Math.cos(angle) * 9, y: point.y + Math.sin(angle) * 9 };
+      return point;
+    });
+  });
+}
+
+function raggedCircle(radius) {
+  return Array.from({ length: 12 }, (_, i) => {
+    const angle = (i / 12) * Math.PI * 2;
+    const r = radius * random(0.7, 1.15);
+    return { x: Math.cos(angle) * r, y: Math.sin(angle) * r };
+  });
+}
+
+function drawSky(c) {
+  const gradient = c.createLinearGradient(0, 0, 0, GROUND);
+  gradient.addColorStop(0, '#1b2350');
+  gradient.addColorStop(0.6, '#7a4a7c');
+  gradient.addColorStop(1, '#f08a5d');
+  c.fillStyle = gradient;
+  c.fillRect(0, 0, canvas.width, GROUND);
+
+  c.fillStyle = '#fff';
+  for (let i = 0; i < 50; i++) c.fillRect(random(0, 960), random(50, 220), 2, 2);
+
+  for (const [color, minHeight, maxHeight] of [['#4a3560', 180, 340], ['#33264a', 80, 220]]) {
+    for (let x = -20; x < 960; x += 70) {
+      const height = random(minHeight, maxHeight);
+      c.fillStyle = color;
+      c.fillRect(x, GROUND - height, 64, height);
+      c.fillStyle = 'rgba(255, 214, 120, 0.5)';
+      for (let wy = GROUND - height + 14; wy < GROUND - 20; wy += 20) {
+        for (let wx = x + 10; wx < x + 54; wx += 16) {
+          if (Math.random() < 0.35) c.fillRect(wx, wy, 6, 9);
+        }
+      }
+    }
+  }
+
+  c.fillStyle = '#8b8a90'; // pavement
+  c.fillRect(0, GROUND, 960, 12);
+  c.fillStyle = '#34343d'; // road
+  c.fillRect(0, GROUND + 12, 960, 28);
+  c.fillStyle = '#e8d36a';
+  for (let x = 10; x < 960; x += 60) c.fillRect(x, GROUND + 25, 32, 3);
+
+  // Ambulance waiting for the people you rescue.
+  c.fillStyle = '#f4f4f4';
+  c.fillRect(6, GROUND - 50, 72, 42);
+  c.fillRect(78, GROUND - 34, 22, 26);
+  c.fillStyle = '#7fc4e8';
+  c.fillRect(82, GROUND - 30, 14, 11);
+  c.fillStyle = '#e0323e';
+  c.fillRect(6, GROUND - 18, 94, 4);
+  c.fillRect(37, GROUND - 44, 7, 21);
+  c.fillRect(30, GROUND - 37, 21, 7);
+  c.fillStyle = '#4aa3ff';
+  c.fillRect(34, GROUND - 56, 14, 6);
+  for (const x of [24, 82]) {
+    c.fillStyle = '#17171c';
+    c.beginPath();
+    c.arc(x, GROUND - 6, 8, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = '#9a9aa2';
+    c.beginPath();
+    c.arc(x, GROUND - 6, 3, 0, Math.PI * 2);
+    c.fill();
+  }
+}
+
+function drawBricks(c, x, y, w, h) {
+  c.fillStyle = '#9c4a38';
+  c.fillRect(x, y, w, h);
+  c.save();
+  c.beginPath();
+  c.rect(x, y, w, h);
+  c.clip();
+  c.fillStyle = '#6f3026';
+  for (let row = 0; row * 8 < h; row++) {
+    c.fillRect(x, y + row * 8 + 7, w, 1);
+    for (let bx = x + (row % 2) * 8; bx < x + w; bx += 16) c.fillRect(bx, y + row * 8, 1, 8);
+  }
+  c.restore();
+}
+
+function drawBuilding(c, windows) {
+  const { left, right, top } = BUILDING;
+  const width = right - left;
+
+  // Rooftop: water tank, aerial and parapet.
+  c.fillStyle = '#4b3a34';
+  c.fillRect(742, top - 26, 5, 20);
+  c.fillRect(783, top - 26, 5, 20);
+  c.fillStyle = '#8a5a3c';
+  c.fillRect(735, top - 54, 60, 30);
+  c.fillStyle = '#5e3b27';
+  c.fillRect(735, top - 44, 60, 3);
+  c.fillRect(735, top - 34, 60, 3);
+  c.beginPath();
+  c.moveTo(730, top - 54);
+  c.lineTo(765, top - 66);
+  c.lineTo(800, top - 54);
+  c.fill();
+  c.fillStyle = '#c9c9d0';
+  c.fillRect(260, top - 58, 3, 50);
+  c.fillRect(248, top - 52, 27, 3);
+  c.fillRect(252, top - 42, 19, 3);
+  drawBricks(c, left - 8, top - 10, width + 16, 22);
+  c.fillStyle = '#d8c7ae';
+  c.fillRect(left - 12, top - 14, width + 24, 5);
+
+  // Rooms, cut open so you can see inside.
+  for (let storey = 0; storey < STOREYS; storey++) {
+    const floor = floorY(storey);
+    const ceiling = floor - STOREY_HEIGHT;
+    c.fillStyle = WALLPAPERS[storey];
+    c.fillRect(left, ceiling, width, STOREY_HEIGHT);
+    c.fillStyle = 'rgba(255, 255, 255, 0.07)';
+    for (let x = left; x < right; x += 24) c.fillRect(x, ceiling, 12, STOREY_HEIGHT);
+    c.fillStyle = 'rgba(0, 0, 0, 0.16)';
+    c.fillRect(left, floor - 24, width, 24);
+    c.fillStyle = 'rgba(0, 0, 0, 0.3)';
+    c.fillRect(left, floor - 26, width, 2);
+  }
+  for (const w of windows) drawWindow(c, w);
+  for (let storey = 0; storey < STOREYS; storey++) {
+    for (let x = 330; x < INSIDE.right - 40; x += 120) {
+      const nearLadder = LADDERS.some((l) =>
+        Math.abs(l.x - x) < 50 && (l.bottom === floorY(storey) || l.top === floorY(storey)));
+      if (!nearLadder) pick(FURNITURE)(c, x, floorY(storey));
+    }
+  }
+
+  for (let storey = 1; storey < STOREYS; storey++) {
+    const y = floorY(storey);
+    c.fillStyle = '#5a4636';
+    c.fillRect(left, y, width, SLAB);
+    c.fillStyle = '#c79a62';
+    c.fillRect(left, y, width, 4);
+  }
+  for (const ladder of LADDERS) drawLadder(c, ladder);
+
+  const height = GROUND - top;
+  drawBricks(c, left, top, WALL, height);
+  drawBricks(c, INSIDE.right, top, WALL, height);
+
+  // Open exit door.
+  c.fillStyle = '#ffe9b0';
+  c.fillRect(left, GROUND - 66, WALL, 66);
+  c.fillStyle = 'rgba(125, 255, 168, 0.35)';
+  c.fillRect(INSIDE.left, GROUND - 66, DOOR_WIDTH, 66);
+  c.fillStyle = '#1f9d55';
+  c.fillRect(INSIDE.left, GROUND - 92, 56, 20);
+  c.fillStyle = '#fff';
+  c.font = 'bold 13px system-ui, sans-serif';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText('← EXIT', INSIDE.left + 28, GROUND - 81);
+}
+
+function drawWindow(c, { x, y }) {
+  const { w, h } = WINDOW;
+  c.fillStyle = '#efe6d6';
+  c.fillRect(x - w / 2 - 4, y - h / 2 - 4, w + 8, h + 8);
+  const glass = c.createLinearGradient(0, y - h / 2, 0, y + h / 2);
+  glass.addColorStop(0, '#46407a');
+  glass.addColorStop(1, '#d98a78');
+  c.fillStyle = glass;
+  c.fillRect(x - w / 2, y - h / 2, w, h);
+  c.fillStyle = '#efe6d6';
+  c.fillRect(x - 1.5, y - h / 2, 3, h);
+  c.fillRect(x - w / 2, y - 1.5, w, 3);
+}
+
+function drawLadder(c, { x, top, bottom }) {
+  c.fillStyle = '#241c18';
+  c.fillRect(x - 18, top, 36, SLAB); // opening in the floor
+  c.fillStyle = '#e8b13a';
+  c.fillRect(x - 14, top - 14, 4, bottom - top + 14);
+  c.fillRect(x + 10, top - 14, 4, bottom - top + 14);
+  c.fillStyle = '#b9841f';
+  for (let y = top - 6; y < bottom - 4; y += 12) c.fillRect(x - 10, y, 20, 4);
+}
+
+function drawDesk(c, x, floor) {
+  c.fillStyle = '#6e4a2e';
+  c.fillRect(x - 26, floor - 26, 52, 5);
+  c.fillRect(x - 23, floor - 21, 5, 21);
+  c.fillRect(x + 18, floor - 21, 5, 21);
+  c.fillStyle = '#2a2d38';
+  c.fillRect(x - 9, floor - 44, 22, 14);
+  c.fillRect(x, floor - 30, 4, 4);
+  c.fillStyle = '#7fd0ff';
+  c.fillRect(x - 7, floor - 42, 18, 10);
+}
+
+function drawSofa(c, x, floor) {
+  c.fillStyle = '#6a3f63';
+  c.fillRect(x - 28, floor - 30, 56, 18);
+  c.fillStyle = '#7f4f77';
+  c.fillRect(x - 32, floor - 20, 64, 15);
+  c.fillRect(x - 34, floor - 26, 8, 21);
+  c.fillRect(x + 26, floor - 26, 8, 21);
+  c.fillStyle = '#2b1a28';
+  c.fillRect(x - 30, floor - 5, 5, 5);
+  c.fillRect(x + 25, floor - 5, 5, 5);
+}
+
+function drawPlant(c, x, floor) {
+  c.fillStyle = '#2f7a45';
+  for (const [dx, dy] of [[-9, -28], [7, -30], [-3, -38], [-13, -20], [11, -21]]) {
+    c.beginPath();
+    c.ellipse(x + dx, floor + dy, 8, 9, dx / 20, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.fillStyle = '#b8613a';
+  c.fillRect(x - 9, floor - 15, 18, 15);
+  c.fillRect(x - 11, floor - 17, 22, 4);
+}
+
+function drawShelf(c, x, floor) {
+  c.fillStyle = '#5b3c26';
+  c.fillRect(x - 22, floor - 62, 44, 62);
+  for (let row = 0; row < 3; row++) {
+    const y = floor - 58 + row * 19;
+    c.fillStyle = '#35220f';
+    c.fillRect(x - 18, y, 36, 15);
+    for (let i = 0; i < 6; i++) {
+      c.fillStyle = pick(['#c2483d', '#4a7fb5', '#d9b44a', '#5c9a68', '#cfc7b8']);
+      const height = random(9, 14);
+      c.fillRect(x - 17 + i * 6, y + 15 - height, 5, height);
+    }
+  }
+}
+
+function drawLamp(c, x, floor) {
+  c.fillStyle = '#3a3a42';
+  c.fillRect(x - 2, floor - 48, 4, 46);
+  c.fillRect(x - 10, floor - 4, 20, 4);
+  c.fillStyle = 'rgba(255, 224, 140, 0.25)';
+  c.beginPath();
+  c.arc(x, floor - 50, 30, 0, Math.PI * 2);
+  c.fill();
+  c.fillStyle = '#ffdf8a';
+  c.beginPath();
+  c.moveTo(x - 7, floor - 62);
+  c.lineTo(x + 7, floor - 62);
+  c.lineTo(x + 14, floor - 44);
+  c.lineTo(x - 14, floor - 44);
+  c.fill();
+}
+
+// ---------- Drawing the game ----------
+
+function strokeCrack(lines, color) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const line of lines) {
+    ctx.moveTo(0, 0);
+    for (const point of line) ctx.lineTo(point.x, point.y);
   }
   ctx.stroke();
+}
 
-  ctx.fillStyle = '#2fa65a';
-  ctx.fillRect(DOOR.x, DOOR.y, DOOR.w, DOOR.h);
+function drawDamage(item) {
   ctx.save();
-  ctx.translate(DOOR.x + DOOR.w / 2, DOOR.y + DOOR.h / 2);
-  ctx.rotate(-Math.PI / 2);
-  ctx.fillStyle = '#fff';
-  ctx.font = 'bold 16px system-ui, sans-serif';
+  ctx.translate(item.x, item.y);
+  if (item.type === 'crack') {
+    strokeCrack(item.lines, 'rgba(30, 18, 14, 0.8)');
+  } else if (item.type === 'hole') {
+    ctx.beginPath();
+    for (const point of item.points) ctx.lineTo(point.x, point.y);
+    ctx.closePath();
+    ctx.fillStyle = '#5b3d66'; // evening sky showing through
+    ctx.fill();
+    ctx.strokeStyle = '#7d3a2c';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+  } else if (item.type === 'window') {
+    ctx.beginPath();
+    ctx.rect(-WINDOW.w / 2, -WINDOW.h / 2, WINDOW.w, WINDOW.h);
+    ctx.fillStyle = 'rgba(16, 12, 28, 0.6)';
+    ctx.fill();
+    ctx.clip();
+    strokeCrack(item.lines, '#e6f3ff');
+  } else if (item.type === 'fire') {
+    ctx.scale(item.size, item.size);
+    const glow = ctx.createRadialGradient(0, -14, 4, 0, -14, 60);
+    glow.addColorStop(0, 'rgba(255, 150, 50, 0.45)');
+    glow.addColorStop(1, 'rgba(255, 150, 50, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(-60, -74, 120, 74);
+    for (const [color, width, height] of [['#e2461f', 13, 34], ['#ff9a2e', 9, 24], ['#ffe27a', 5, 13]]) {
+      const sway = Math.sin(game.time * 9 + item.x) * 4;
+      const flicker = height * (0.85 + 0.15 * Math.sin(game.time * 14 + item.x + height));
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(-width, 0);
+      ctx.quadraticCurveTo(-width, -flicker * 0.5, sway, -flicker);
+      ctx.quadraticCurveTo(width, -flicker * 0.5, width, 0);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+// Canvas text grows on small screens so that it stays readable.
+let textScale = 1;
+function updateTextScale() {
+  textScale = clamp(canvas.width / canvas.getBoundingClientRect().width / 1.2, 1, 1.5);
+}
+
+function drawLabel(text, x, y, color, size = 14) {
+  ctx.font = `bold ${size * textScale}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('EXIT', 0, 0);
-  ctx.restore();
+  ctx.lineWidth = 4;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#14171f';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
 }
 
 function drawPlayer() {
-  const { x, y, stunned } = game.player;
-  const half = PLAYER_SIZE / 2;
-  ctx.fillStyle = '#2456c7';
-  ctx.fillRect(x - half, y - half, PLAYER_SIZE, PLAYER_SIZE);
-  ctx.fillStyle = '#f0c8a0';
-  ctx.fillRect(x - 8, y - 8, 16, 14);
-  ctx.fillStyle = '#12306f';
-  ctx.fillRect(x - 11, y - half, 22, 8);
-  ctx.fillStyle = '#ffd23f';
-  ctx.fillRect(x - 3, y - half + 2, 6, 4);
-  if (stunned > 0) {
-    ctx.font = 'bold 16px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#b3202a';
-    ctx.fillText('STUNNED', x, y + half + 12);
+  const { player } = game;
+  const carried = game.civilians.find((c) => c.pickedUp);
+  if (carried) {
+    // Slung across the officer's shoulders.
+    const image = CIVILIANS[carried.look].stand;
+    ctx.save();
+    ctx.translate(player.x, player.y - PERSON.h - 10);
+    ctx.scale(player.facing, 1);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(image, -image.width / 2, -image.height / 2);
+    ctx.restore();
   }
+  drawSprite(OFFICER, player);
+  if (player.rapid > 0) {
+    ctx.fillStyle = '#ffd23f';
+    ctx.fillRect(player.x - 18, player.y + 3, (36 * player.rapid) / RAPID_TIME, 4);
+  }
+  if (player.taserCooldown > 0) {
+    ctx.fillStyle = '#ffd23f';
+    ctx.fillRect(player.x + player.facing * 20 - 6, player.y - 28, 12, 5);
+  }
+  if (player.stunned > 0) drawLabel('STUNNED', player.x, player.y - (carried ? 84 : 60), '#ff8080');
 }
 
 function drawCriminal(criminal) {
-  const { x, y, health, chasing } = criminal;
-  const half = CRIMINAL_SIZE / 2;
-  ctx.fillStyle = '#2b2b2b';
-  ctx.fillRect(x - half, y - half, CRIMINAL_SIZE, CRIMINAL_SIZE);
-  ctx.fillStyle = '#f0c8a0';
-  ctx.fillRect(x - 8, y - 8, 16, 14);
-  ctx.fillStyle = '#b3202a';
-  ctx.fillRect(x - 11, y - half, 22, 7);
-  for (let i = 0; i < CRIMINAL_HEALTH; i++) {
-    ctx.fillStyle = i < health ? '#e5484d' : '#8a8478';
-    ctx.fillRect(x - 11 + i * 12, y - half - 8, 10, 4);
+  const { x, y, facing, health, chasing, moving, ladder } = criminal;
+  const type = CRIMINAL_TYPES[criminal.type];
+  const head = y - 48 * type.scale;
+  if (!chasing && !moving && !ladder) {
+    // Wind up slowly, then bring the hammer down.
+    const phase = criminal.swing / HAMMER_PERIOD;
+    const angle = phase < 0.7 ? -1.5 * (phase / 0.7) : -1.5 + ((phase - 0.7) / 0.3) * 2.1;
+    ctx.save();
+    ctx.translate(x + facing * 8, y - 18);
+    ctx.scale(facing, 1);
+    ctx.rotate(angle);
+    ctx.fillStyle = '#7a5230';
+    ctx.fillRect(0, -2, 24, 4);
+    ctx.fillStyle = '#c3c8d2';
+    ctx.fillRect(20, -9, 10, 18);
+    ctx.restore();
   }
-
-  if (chasing) {
-    ctx.fillStyle = '#b3202a';
-    ctx.font = 'bold 20px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('!', x, y - half - 20);
-    return;
+  drawSprite(CRIMINALS[criminal.type], criminal, type.scale);
+  const left = x - (type.health * 11) / 2;
+  for (let i = 0; i < type.health; i++) {
+    ctx.fillStyle = '#14171f';
+    ctx.fillRect(left + i * 11, head - 9, 11, 6);
+    ctx.fillStyle = i < health ? '#ff5a5f' : '#565a66';
+    ctx.fillRect(left + 1 + i * 11, head - 8, 9, 4);
   }
-  // Swinging sledgehammer while wrecking the building.
-  ctx.save();
-  ctx.translate(x + half, y);
-  ctx.rotate(Math.sin(performance.now() / 120) * 0.6);
-  ctx.fillStyle = '#7a5230';
-  ctx.fillRect(0, -2, 16, 4);
-  ctx.fillStyle = '#5b6068';
-  ctx.fillRect(14, -7, 8, 14);
-  ctx.restore();
+  if (chasing) drawLabel('!', x, head - 22, '#ff5a5f', 22);
 }
 
 function drawCivilian(civilian) {
-  const { x, y } = civilian;
-  const half = CIVILIAN_SIZE / 2;
-  ctx.fillStyle = '#e08a2e';
-  ctx.fillRect(x - half, y - half, CIVILIAN_SIZE, CIVILIAN_SIZE);
-  ctx.fillStyle = '#f0c8a0';
-  ctx.fillRect(x - 7, y - 7, 14, 13);
-  ctx.fillStyle = '#5a3a1e';
-  ctx.fillRect(x - 9, y - half, 18, 6);
+  const { x, y, rescued } = civilian;
+  drawSprite(CIVILIANS[civilian.look], { ...civilian, moving: rescued });
+  if (rescued) return;
   if (canPickUp(civilian)) {
-    ctx.strokeStyle = '#2fa65a';
+    const box = personBox(civilian, 6);
+    ctx.strokeStyle = '#7dffa8';
     ctx.lineWidth = 3;
-    ctx.strokeRect(x - half - 5, y - half - 5, CIVILIAN_SIZE + 10, CIVILIAN_SIZE + 10);
+    ctx.strokeRect(box.x, box.y, box.w, box.h);
+  } else {
+    drawLabel('HELP!', x, y - 58 + Math.sin(game.time * 5 + x) * 2, '#ffffff', 12);
   }
 }
 
-function drawShot(shot) {
-  ctx.fillStyle = '#0a7cff';
-  ctx.fillRect(shot.x - TASER_SIZE / 2, shot.y - TASER_SIZE / 2, TASER_SIZE, TASER_SIZE);
+function drawItem({ x, y, type, life }) {
+  if (life < 3 && Math.floor(life * 6) % 2) return; // blinks before it goes
+  ctx.save();
+  ctx.translate(x, y - 20 + Math.sin(game.time * 4) * 3);
+  ctx.fillStyle = '#14171f';
+  ctx.fillRect(-15, -15, 30, 30);
+  ctx.fillStyle = type === 'repair' ? '#2fa65a' : '#e0912f';
+  ctx.fillRect(-13, -13, 26, 26);
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  if (type === 'repair') {
+    ctx.rect(-3, -9, 6, 18);
+    ctx.rect(-9, -3, 18, 6);
+  } else {
+    for (const [px, py] of [[2, -10], [-7, 2], [-1, 2], [-3, 10], [7, -3], [1, -3]]) ctx.lineTo(px, py);
+  }
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawShot({ x, y, vx, vy }) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.atan2(vy, vx));
+  for (const [color, width] of [['#1583d8', 6], ['#eaffff', 2]]) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(-18, 0);
+    ctx.lineTo(-12, -5);
+    ctx.lineTo(-6, 5);
+    ctx.lineTo(0, -4);
+    ctx.lineTo(6, 0);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawEffects() {
+  for (const p of game.particles) {
+    ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+  for (const popup of game.popups) drawLabel(popup.text, popup.x, popup.y, popup.color, 16);
+}
+
+function drawRubble(amount) {
+  ctx.fillStyle = '#6b4438';
+  ctx.beginPath();
+  ctx.moveTo(BUILDING.left - 40, GROUND);
+  for (let i = 0; i <= 20; i++) {
+    const x = BUILDING.left - 40 + (i / 20) * (BUILDING.right - BUILDING.left + 80);
+    const bump = Math.sin((i / 20) * Math.PI) * 70 + (i % 2 ? 18 : 0);
+    ctx.lineTo(x, GROUND - bump * amount);
+  }
+  ctx.lineTo(BUILDING.right + 40, GROUND);
+  ctx.fill();
 }
 
 function drawHud() {
-  ctx.fillStyle = '#f2f2f2';
-  ctx.font = 'bold 20px system-ui, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(`Level ${game.level.number}`, 20, 30);
-
   const { health, maxHealth } = game.building;
-  const bar = { x: 420, y: 18, w: 240, h: 24 };
   const ratio = health / maxHealth;
-  ctx.textAlign = 'right';
-  ctx.fillText('Building', bar.x - 12, 30);
+  const bar = { x: 370, y: 8, w: 300, h: 28 };
+  ctx.fillStyle = 'rgba(16, 18, 28, 0.85)';
+  ctx.fillRect(0, 0, canvas.width, 44);
   ctx.fillStyle = '#3a3f4c';
   ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
   ctx.fillStyle = ratio > 0.5 ? '#2fa65a' : ratio > 0.25 ? '#e0912f' : '#e5484d';
   ctx.fillRect(bar.x, bar.y, bar.w * ratio, bar.h);
-  ctx.fillStyle = '#fff';
-  ctx.font = 'bold 14px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(`${Math.ceil(health)} / ${maxHealth}`, bar.x + bar.w / 2, 31);
 
-  ctx.fillStyle = '#f2f2f2';
-  ctx.font = 'bold 20px system-ui, sans-serif';
+  ctx.fillStyle = '#fff';
+  ctx.textBaseline = 'middle';
+  ctx.font = `bold ${15 * textScale}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText(`Building ${Math.ceil(health)} / ${maxHealth}`, bar.x + bar.w / 2, 23);
+  ctx.font = `bold ${19 * textScale}px system-ui, sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.fillText(`Level ${game.level.number}`, 14, 23);
+  ctx.fillStyle = '#ffd23f';
   ctx.textAlign = 'right';
-  ctx.fillText(`Rescued ${levelResult().saved} / ${game.level.civilianCount}`, 940, 30);
+  ctx.fillText(`${totals.points + game.points}`, bar.x - 20, 23);
+  ctx.fillStyle = '#fff';
+  ctx.fillText(`Rescued ${levelResult().saved} / ${game.level.civilianCount}`, 946, 23);
 }
 
 function draw() {
-  ctx.fillStyle = '#14171f';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  drawBuilding();
-  if (!game) return;
-  game.civilians.filter((c) => !c.rescued && !c.pickedUp).forEach(drawCivilian);
-  game.criminals.forEach(drawCriminal);
-  drawPlayer();
-  game.civilians.filter((c) => c.pickedUp).forEach(drawCivilian);
-  game.shots.forEach(drawShot);
+  ctx.drawImage(sky, 0, 0);
+  if (!game) {
+    ctx.drawImage(scenery.building, 0, 0);
+    return;
+  }
+
+  const fallen = clamp(game.collapse / COLLAPSE_TIME, 0, 1);
+  ctx.save();
+  if (game.shake > 0 && !reducedMotion.matches) ctx.translate(random(-3, 3), random(-3, 3));
+
+  ctx.save();
+  if (fallen > 0) {
+    // The building drops into the ground behind the dust.
+    ctx.beginPath();
+    ctx.rect(0, 0, canvas.width, GROUND);
+    ctx.clip();
+    ctx.translate(0, fallen ** 2 * (GROUND - BUILDING.top + 80));
+  }
+  ctx.drawImage(scenery.building, 0, 0);
+  scenery.damage.filter((item) => item.visible).forEach(drawDamage);
+  ctx.restore();
+
+  if (fallen > 0) {
+    drawRubble(fallen);
+  } else {
+    game.civilians
+      .filter((c) => !c.pickedUp && !(c.rescued && c.x <= AMBULANCE_X))
+      .forEach(drawCivilian);
+    game.items.forEach(drawItem);
+    game.criminals.forEach(drawCriminal);
+    drawPlayer();
+    game.shots.forEach(drawShot);
+  }
+  drawEffects();
+  ctx.restore();
   drawHud();
 }
 
@@ -479,17 +1433,25 @@ function frame(now) {
   const dt = clamp((now - lastFrame) / 1000, 0, 0.05);
   lastFrame = now;
   if (playing) update(dt);
+  if (game) updateEffects(dt);
   draw();
   requestAnimationFrame(frame);
 }
 
+// ---------- Input ----------
+
 window.addEventListener('keydown', (event) => {
-  if (!MOVE_KEYS[event.code] || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (playing && !game.collapse && event.code === 'KeyE' && !(event.ctrlKey || event.metaKey || event.altKey)) pickUpNearestCivilian();
+  const isGameKey = MOVE_KEYS[event.code] || (playing && event.code === 'Space');
+  if (!isGameKey || event.ctrlKey || event.metaKey || event.altKey) return;
   heldKeys.add(event.code);
-  event.preventDefault(); // arrow keys would scroll the page
+  event.preventDefault(); // arrow keys and Space would scroll the page
 });
 window.addEventListener('keyup', (event) => heldKeys.delete(event.code));
-window.addEventListener('blur', () => heldKeys.clear());
+window.addEventListener('blur', () => {
+  heldKeys.clear();
+  releaseTouch();
+});
 
 // The canvas can be scaled down by CSS, so convert to canvas coordinates.
 function mousePosition(event) {
@@ -500,11 +1462,68 @@ function mousePosition(event) {
   };
 }
 
-canvas.addEventListener('mousedown', (event) => {
-  if (!playing || event.button !== 0) return;
+canvas.addEventListener('pointerdown', (event) => {
+  if (!playing || game.collapse > 0 || event.button !== 0) return;
   const point = mousePosition(event);
-  if (!pickUpCivilianAt(point)) fireTaser(point);
+  const padding = event.pointerType === 'mouse' ? 6 : 24; // fingers are less precise
+  if (!pickUpCivilianAt(point, padding)) fireTaser(point);
 });
+
+// On-screen controls appear on phones and tablets, or after the first touch.
+function useTouchControls() {
+  document.documentElement.classList.add('touch');
+  updateTextScale();
+}
+if (matchMedia('(pointer: coarse)').matches) useTouchControls();
+window.addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'touch') useTouchControls();
+}, { capture: true });
+
+function moveStick(event) {
+  const rect = stick.getBoundingClientRect();
+  const radius = rect.width / 2;
+  let x = (event.clientX - rect.left - radius) / radius;
+  let y = (event.clientY - rect.top - radius) / radius;
+  const length = Math.hypot(x, y);
+  if (length > 1) {
+    x /= length;
+    y /= length;
+  }
+  touch.dx = Math.abs(x) > 0.3 ? Math.sign(x) : 0;
+  touch.dy = Math.abs(y) > 0.45 ? Math.sign(y) : 0;
+  knob.style.transform = `translate(${x * radius * 0.6}px, ${y * radius * 0.6}px)`;
+}
+
+function releaseStick() {
+  touch.dx = 0;
+  touch.dy = 0;
+  knob.style.transform = '';
+}
+
+function releaseTouch() {
+  releaseStick();
+  touch.firing = false;
+}
+
+stick.addEventListener('pointerdown', (event) => {
+  stick.setPointerCapture(event.pointerId);
+  moveStick(event);
+});
+stick.addEventListener('pointermove', (event) => {
+  if (stick.hasPointerCapture(event.pointerId)) moveStick(event);
+});
+stick.addEventListener('lostpointercapture', releaseStick);
+fireButton.addEventListener('pointerdown', (event) => {
+  fireButton.setPointerCapture(event.pointerId);
+  touch.firing = true;
+});
+fireButton.addEventListener('lostpointercapture', () => { touch.firing = false; });
+grabButton.addEventListener('pointerdown', () => { if (playing && !game.collapse) pickUpNearestCivilian(); });
+window.addEventListener('contextmenu', (event) => {
+  if (document.documentElement.classList.contains('touch')) event.preventDefault(); // long press
+});
+window.addEventListener('resize', updateTextScale);
+updateTextScale();
 
 overlayButton.addEventListener('click', () => {
   // Ignore clicks meant for the game that land just as the screen appears.

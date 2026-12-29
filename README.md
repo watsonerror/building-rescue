@@ -2,17 +2,27 @@
 
 A browser-based action game where you play as a police officer arresting criminals destroying a building while rescuing civilians inside.
 
-**Status:** v1 playable.
+**Status:** v2.0 playable on computers and phones.
+
+| v1.0 | v2.0 |
+|---|---|
+| ![v1.0: one top-down room](docs/images/v1.0.png) | ![v2.0: a four-storey building seen from the side](docs/images/v2.0.png) |
 
 ## Play
 
-Open [`src/index.html`](src/index.html) in a desktop browser. There is nothing to build or install.
+Open [`src/index.html`](src/index.html) in a browser. There is nothing to build or install. On a phone, open the hosted game and turn the phone sideways for the biggest view.
 
-- **Move:** WASD or arrow keys
-- **Shoot taser:** click where you want to aim; two hits arrest a criminal
-- **Rescue:** click a nearby civilian (outlined in green) to pick them up, then walk to the exit door
+| | Computer | Phone |
+|---|---|---|
+| **Move and climb ladders** | WASD or arrow keys | Left stick |
+| **Fire taser** | Click to aim, or hold Space to aim at the nearest criminal | Hold TASER, or tap to aim |
+| **Rescue** | Click a nearby civilian or press E | GRAB, or tap the civilian |
 
-Criminals wreck the building until you get close, then they chase you. Getting caught stuns you briefly. Rescue everyone to reach the next level, which has more criminals and a weaker building. If the building's health runs out, the game is over.
+Carry each civilian to the exit door on the ground floor.
+
+The building is shown from the side, cut open so you can see all four floors. Criminals wreck it until you get close on their floor, then they chase you, including up and down ladders. Getting caught stuns you briefly. Rescue everyone to reach the next level, which has more criminals and a weaker building. Cracks, holes and fires spread as the building loses health. If it runs out, the building collapses and the game is over.
+
+Thugs take two hits. Runners (purple, from level 2) are fast but take one. Brutes (dark red, from level 3) are slow, do the most damage and take four. Arrested criminals sometimes drop a repair kit (green) or a rapid taser (orange).
 
 ## Docs
 
