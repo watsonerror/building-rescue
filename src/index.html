@@ -15,7 +15,7 @@
     font-family: system-ui, sans-serif;
   }
   #stage { position: relative; width: min(960px, 100vw); }
-  #game { display: block; width: 100%; }
+  #game { display: block; width: 100%; cursor: crosshair; }
   #overlay {
     position: absolute;
     inset: 0;
@@ -63,6 +63,15 @@ const FLOOR = { x: 20, y: 70, w: 920, h: 510 };
 const DOOR = { x: 20, y: 275, w: 24, h: 100 };
 const PLAYER_SIZE = 28;
 const PLAYER_SPEED = 220; // px per second
+const PLAYER_START = { x: 90, y: DOOR.y + DOOR.h / 2 };
+
+const CRIMINAL_SIZE = 28;
+const CRIMINAL_HEALTH = 2; // taser hits needed for an arrest
+const CRIMINAL_MIN_SPAWN_DISTANCE = 300; // from the player's starting point
+
+const TASER_SIZE = 8;
+const TASER_SPEED = 600; // px per second
+const TASER_COOLDOWN = 0.4; // seconds
 
 const MOVE_KEYS = {
   KeyW: 'up', ArrowUp: 'up',
@@ -75,15 +84,45 @@ const heldKeys = new Set();
 let game = null; // State of the level being played; null on the title screen.
 
 function createLevel(number) {
-  return { number };
+  return { number, criminalCount: 3 };
 }
 
 function startLevel(number) {
+  const level = createLevel(number);
   game = {
-    level: createLevel(number),
-    player: { x: 90, y: DOOR.y + DOOR.h / 2 },
+    level,
+    player: { ...PLAYER_START, taserCooldown: 0 },
+    criminals: Array.from({ length: level.criminalCount }, createCriminal),
+    shots: [],
   };
   overlay.hidden = true;
+}
+
+function createCriminal() {
+  return { ...randomSpot(CRIMINAL_MIN_SPAWN_DISTANCE), health: CRIMINAL_HEALTH };
+}
+
+// A random point on the floor at least minDistance from where the player starts.
+function randomSpot(minDistance) {
+  const margin = 30;
+  let spot;
+  do {
+    spot = {
+      x: FLOOR.x + margin + Math.random() * (FLOOR.w - 2 * margin),
+      y: FLOOR.y + margin + Math.random() * (FLOOR.h - 2 * margin),
+    };
+  } while (distance(spot, PLAYER_START) < minDistance);
+  return spot;
+}
+
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+// AABB test for two squares centred on their x/y.
+function overlaps(a, aSize, b, bSize) {
+  const reach = (aSize + bSize) / 2;
+  return Math.abs(a.x - b.x) < reach && Math.abs(a.y - b.y) < reach;
 }
 
 function clamp(value, min, max) {
@@ -107,8 +146,40 @@ function movePlayer(dt) {
   keepOnFloor(game.player, PLAYER_SIZE);
 }
 
+function fireTaser(target) {
+  const { player } = game;
+  const range = distance(player, target);
+  if (player.taserCooldown > 0 || range === 0) return;
+  player.taserCooldown = TASER_COOLDOWN;
+  game.shots.push({
+    x: player.x,
+    y: player.y,
+    vx: ((target.x - player.x) / range) * TASER_SPEED,
+    vy: ((target.y - player.y) / range) * TASER_SPEED,
+  });
+}
+
+function isOnFloor(point) {
+  return point.x > FLOOR.x && point.x < FLOOR.x + FLOOR.w &&
+    point.y > FLOOR.y && point.y < FLOOR.y + FLOOR.h;
+}
+
+function moveShots(dt) {
+  game.shots = game.shots.filter((shot) => {
+    shot.x += shot.vx * dt;
+    shot.y += shot.vy * dt;
+    const hit = game.criminals.find((c) => overlaps(shot, TASER_SIZE, c, CRIMINAL_SIZE));
+    if (!hit) return isOnFloor(shot);
+    hit.health -= 1;
+    if (hit.health <= 0) game.criminals.splice(game.criminals.indexOf(hit), 1); // arrested
+    return false;
+  });
+}
+
 function update(dt) {
+  game.player.taserCooldown = Math.max(0, game.player.taserCooldown - dt);
   movePlayer(dt);
+  moveShots(dt);
 }
 
 function drawBuilding() {
@@ -155,6 +226,26 @@ function drawPlayer() {
   ctx.fillRect(x - 3, y - half + 2, 6, 4);
 }
 
+function drawCriminal(criminal) {
+  const { x, y, health } = criminal;
+  const half = CRIMINAL_SIZE / 2;
+  ctx.fillStyle = '#2b2b2b';
+  ctx.fillRect(x - half, y - half, CRIMINAL_SIZE, CRIMINAL_SIZE);
+  ctx.fillStyle = '#f0c8a0';
+  ctx.fillRect(x - 8, y - 8, 16, 14);
+  ctx.fillStyle = '#b3202a';
+  ctx.fillRect(x - 11, y - half, 22, 7);
+  for (let i = 0; i < CRIMINAL_HEALTH; i++) {
+    ctx.fillStyle = i < health ? '#e5484d' : '#8a8478';
+    ctx.fillRect(x - 11 + i * 12, y - half - 8, 10, 4);
+  }
+}
+
+function drawShot(shot) {
+  ctx.fillStyle = '#0a7cff';
+  ctx.fillRect(shot.x - TASER_SIZE / 2, shot.y - TASER_SIZE / 2, TASER_SIZE, TASER_SIZE);
+}
+
 function drawHud() {
   ctx.fillStyle = '#f2f2f2';
   ctx.font = 'bold 20px system-ui, sans-serif';
@@ -168,7 +259,9 @@ function draw() {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   drawBuilding();
   if (!game) return;
+  game.criminals.forEach(drawCriminal);
   drawPlayer();
+  game.shots.forEach(drawShot);
   drawHud();
 }
 
@@ -189,6 +282,20 @@ window.addEventListener('keydown', (event) => {
 });
 window.addEventListener('keyup', (event) => heldKeys.delete(event.code));
 window.addEventListener('blur', () => heldKeys.clear());
+
+// The canvas can be scaled down by CSS, so convert to canvas coordinates.
+function mousePosition(event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) * canvas.width) / rect.width,
+    y: ((event.clientY - rect.top) * canvas.height) / rect.height,
+  };
+}
+
+canvas.addEventListener('mousedown', (event) => {
+  if (!game || event.button !== 0) return;
+  fireTaser(mousePosition(event));
+});
 
 overlayButton.addEventListener('click', () => startLevel(1));
 requestAnimationFrame(frame);
