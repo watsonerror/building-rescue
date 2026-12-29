@@ -61,6 +61,16 @@ const overlayButton = document.getElementById('overlay-button');
 // The building interior. The strip above it is the HUD.
 const FLOOR = { x: 20, y: 70, w: 920, h: 510 };
 const DOOR = { x: 20, y: 275, w: 24, h: 100 };
+const PLAYER_SIZE = 28;
+const PLAYER_SPEED = 220; // px per second
+
+const MOVE_KEYS = {
+  KeyW: 'up', ArrowUp: 'up',
+  KeyS: 'down', ArrowDown: 'down',
+  KeyA: 'left', ArrowLeft: 'left',
+  KeyD: 'right', ArrowRight: 'right',
+};
+const heldKeys = new Set();
 
 let game = null; // State of the level being played; null on the title screen.
 
@@ -69,9 +79,36 @@ function createLevel(number) {
 }
 
 function startLevel(number) {
-  game = { level: createLevel(number) };
+  game = {
+    level: createLevel(number),
+    player: { x: 90, y: DOOR.y + DOOR.h / 2 },
+  };
   overlay.hidden = true;
-  draw();
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+// Entity x/y is the centre of a square with the given size.
+function keepOnFloor(entity, size) {
+  entity.x = clamp(entity.x, FLOOR.x + size / 2, FLOOR.x + FLOOR.w - size / 2);
+  entity.y = clamp(entity.y, FLOOR.y + size / 2, FLOOR.y + FLOOR.h - size / 2);
+}
+
+function movePlayer(dt) {
+  const held = new Set([...heldKeys].map((code) => MOVE_KEYS[code]));
+  const dx = held.has('right') - held.has('left');
+  const dy = held.has('down') - held.has('up');
+  if (!dx && !dy) return;
+  const step = (PLAYER_SPEED * dt) / Math.hypot(dx, dy); // same speed on diagonals
+  game.player.x += dx * step;
+  game.player.y += dy * step;
+  keepOnFloor(game.player, PLAYER_SIZE);
+}
+
+function update(dt) {
+  movePlayer(dt);
 }
 
 function drawBuilding() {
@@ -105,6 +142,19 @@ function drawBuilding() {
   ctx.restore();
 }
 
+function drawPlayer() {
+  const { x, y } = game.player;
+  const half = PLAYER_SIZE / 2;
+  ctx.fillStyle = '#2456c7';
+  ctx.fillRect(x - half, y - half, PLAYER_SIZE, PLAYER_SIZE);
+  ctx.fillStyle = '#f0c8a0';
+  ctx.fillRect(x - 8, y - 8, 16, 14);
+  ctx.fillStyle = '#12306f';
+  ctx.fillRect(x - 11, y - half, 22, 8);
+  ctx.fillStyle = '#ffd23f';
+  ctx.fillRect(x - 3, y - half + 2, 6, 4);
+}
+
 function drawHud() {
   ctx.fillStyle = '#f2f2f2';
   ctx.font = 'bold 20px system-ui, sans-serif';
@@ -118,11 +168,30 @@ function draw() {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   drawBuilding();
   if (!game) return;
+  drawPlayer();
   drawHud();
 }
 
+let lastFrame = performance.now();
+function frame(now) {
+  // Cap the step so returning to a background tab doesn't cause a jump.
+  const dt = clamp((now - lastFrame) / 1000, 0, 0.05);
+  lastFrame = now;
+  if (game) update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+window.addEventListener('keydown', (event) => {
+  if (!MOVE_KEYS[event.code] || event.ctrlKey || event.metaKey || event.altKey) return;
+  heldKeys.add(event.code);
+  event.preventDefault(); // arrow keys would scroll the page
+});
+window.addEventListener('keyup', (event) => heldKeys.delete(event.code));
+window.addEventListener('blur', () => heldKeys.clear());
+
 overlayButton.addEventListener('click', () => startLevel(1));
-draw();
+requestAnimationFrame(frame);
 </script>
 </body>
 </html>
