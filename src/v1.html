@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building Rescue</title>
+<style>
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background: #14171f;
+    color: #f2f2f2;
+    font-family: system-ui, sans-serif;
+  }
+  #stage { position: relative; width: min(960px, 100vw); }
+  #game { display: block; width: 100%; cursor: crosshair; }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    background: rgba(10, 12, 18, 0.85);
+    text-align: center;
+  }
+  #overlay[hidden] { display: none; }
+  #overlay h1 { margin: 0; font-size: 48px; }
+  #overlay p { margin: 0; font-size: 20px; white-space: pre-line; }
+  #overlay button {
+    padding: 12px 40px;
+    border: 0;
+    border-radius: 6px;
+    background: #ffd23f;
+    color: #14171f;
+    font: bold 20px system-ui, sans-serif;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="game" width="960" height="600"></canvas>
+  <div id="overlay">
+    <h1 id="overlay-title">Building Rescue</h1>
+    <p id="overlay-text">Press Start</p>
+    <button id="overlay-button" type="button">Start</button>
+  </div>
+</div>
+<script>
+'use strict';
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const overlayTitle = document.getElementById('overlay-title');
+const overlayText = document.getElementById('overlay-text');
+const overlayButton = document.getElementById('overlay-button');
+
+// The building interior. The strip above it is the HUD.
+const FLOOR = { x: 20, y: 70, w: 920, h: 510 };
+const DOOR = { x: 20, y: 275, w: 24, h: 100 };
+const PLAYER_SIZE = 28;
+const PLAYER_SPEED = 220; // px per second
+const PLAYER_START = { x: 90, y: DOOR.y + DOOR.h / 2 };
+
+const CRIMINAL_SIZE = 28;
+const CRIMINAL_HEALTH = 2; // taser hits needed for an arrest
+const CRIMINAL_SPEED = 120; // px per second
+const CRIMINAL_DETECTION_RANGE = 170;
+const CRIMINAL_DAMAGE_RATE = 0.6; // building health per second
+const CRIMINAL_MIN_SPAWN_DISTANCE = 300; // from the player's starting point
+
+const STUN_TIME = 0.6; // seconds the player is stunned when caught
+const STUN_IMMUNITY = 2; // seconds before the player can be stunned again
+
+const CIVILIAN_SIZE = 24;
+const CIVILIAN_MIN_SPAWN_DISTANCE = 200; // from the player's starting point
+const CIVILIANS_MIN = 2;
+const CIVILIANS_MAX = 5;
+const PICKUP_RANGE = 70;
+
+const TASER_SIZE = 8;
+const TASER_SPEED = 600; // px per second
+const TASER_COOLDOWN = 0.4; // seconds
+
+const MOVE_KEYS = {
+  KeyW: 'up', ArrowUp: 'up',
+  KeyS: 'down', ArrowDown: 'down',
+  KeyA: 'left', ArrowLeft: 'left',
+  KeyD: 'right', ArrowRight: 'right',
+};
+const heldKeys = new Set();
+
+let game = null; // State of the current level; null on the title screen.
+let playing = false; // False while the title or score screen is showing.
+let totals = { saved: 0, arrested: 0 }; // From completed levels.
+
+// Every level adds a criminal and, down to a floor, weakens the building.
+function createLevel(number) {
+  return {
+    number,
+    criminalCount: 2 + number,
+    civilianCount: CIVILIANS_MIN + Math.floor(Math.random() * (CIVILIANS_MAX - CIVILIANS_MIN + 1)),
+    buildingHealth: Math.max(60, 100 - 5 * (number - 1)),
+  };
+}
+
+function startLevel(number) {
+  const level = createLevel(number);
+  game = {
+    level,
+    building: { health: level.buildingHealth, maxHealth: level.buildingHealth },
+    player: { ...PLAYER_START, taserCooldown: 0, stunned: 0, immune: 0, carrying: false },
+    criminals: Array.from({ length: level.criminalCount }, createCriminal),
+    civilians: Array.from({ length: level.civilianCount }, createCivilian),
+    shots: [],
+  };
+  overlay.hidden = true;
+  playing = true;
+}
+
+let overlayAction = startNewGame;
+let overlayShownAt = -Infinity;
+function showOverlay(title, text, buttonLabel, action) {
+  overlayTitle.textContent = title;
+  overlayText.textContent = text;
+  overlayButton.textContent = buttonLabel;
+  overlayAction = action;
+  overlayShownAt = performance.now();
+  overlay.hidden = false;
+  playing = false;
+}
+
+function startNewGame() {
+  totals = { saved: 0, arrested: 0 };
+  startLevel(1);
+}
+
+function levelResult() {
+  return {
+    saved: game.civilians.filter((c) => c.rescued).length,
+    arrested: game.level.criminalCount - game.criminals.length,
+  };
+}
+
+function completeLevel() {
+  const { number } = game.level;
+  const { saved, arrested } = levelResult();
+  totals.saved += saved;
+  totals.arrested += arrested;
+  showOverlay(
+    `Level ${number} complete`,
+    `People saved: ${saved} (total ${totals.saved})\n` +
+      `Criminals arrested: ${arrested} (total ${totals.arrested})`,
+    'Next level',
+    () => startLevel(number + 1));
+}
+
+function createCriminal() {
+  return {
+    ...randomSpot(CRIMINAL_MIN_SPAWN_DISTANCE),
+    health: CRIMINAL_HEALTH,
+    chasing: false,
+    damageRate: CRIMINAL_DAMAGE_RATE,
+  };
+}
+
+function createCivilian() {
+  return { ...randomSpot(CIVILIAN_MIN_SPAWN_DISTANCE), pickedUp: false, rescued: false };
+}
+
+// A random point on the floor at least minDistance from where the player starts.
+function randomSpot(minDistance) {
+  const margin = 30;
+  let spot;
+  do {
+    spot = {
+      x: FLOOR.x + margin + Math.random() * (FLOOR.w - 2 * margin),
+      y: FLOOR.y + margin + Math.random() * (FLOOR.h - 2 * margin),
+    };
+  } while (distance(spot, PLAYER_START) < minDistance);
+  return spot;
+}
+
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+// AABB test for two squares centred on their x/y.
+function overlaps(a, aSize, b, bSize) {
+  const reach = (aSize + bSize) / 2;
+  return Math.abs(a.x - b.x) < reach && Math.abs(a.y - b.y) < reach;
+}
+
+function gameOver() {
+  const { saved, arrested } = levelResult();
+  showOverlay(
+    'Game over',
+    `The building was destroyed on level ${game.level.number}.\n` +
+      `People saved: ${totals.saved + saved}\n` +
+      `Criminals arrested: ${totals.arrested + arrested}`,
+    'Restart from level 1',
+    startNewGame);
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+// Entity x/y is the centre of a square with the given size.
+function keepOnFloor(entity, size) {
+  entity.x = clamp(entity.x, FLOOR.x + size / 2, FLOOR.x + FLOOR.w - size / 2);
+  entity.y = clamp(entity.y, FLOOR.y + size / 2, FLOOR.y + FLOOR.h - size / 2);
+}
+
+function movePlayer(dt) {
+  if (game.player.stunned > 0) return;
+  const held = new Set([...heldKeys].map((code) => MOVE_KEYS[code]));
+  const dx = held.has('right') - held.has('left');
+  const dy = held.has('down') - held.has('up');
+  if (!dx && !dy) return;
+  const step = (PLAYER_SPEED * dt) / Math.hypot(dx, dy); // same speed on diagonals
+  game.player.x += dx * step;
+  game.player.y += dy * step;
+  keepOnFloor(game.player, PLAYER_SIZE);
+}
+
+function canPickUp(civilian) {
+  const { player } = game;
+  return !player.carrying && player.stunned <= 0 && !civilian.rescued &&
+    distance(civilian, player) <= PICKUP_RANGE;
+}
+
+// Picks up the civilian under the mouse, if there is one in reach.
+function pickUpCivilianAt(point) {
+  const civilian = game.civilians.find(
+    (c) => canPickUp(c) && overlaps(c, CIVILIAN_SIZE + 8, point, 0));
+  if (!civilian) return false;
+  civilian.pickedUp = true;
+  game.player.carrying = true;
+  return true;
+}
+
+function updateCarriedCivilian() {
+  const { player } = game;
+  const civilian = game.civilians.find((c) => c.pickedUp);
+  if (!civilian) return;
+  civilian.x = player.x;
+  civilian.y = player.y - 22;
+  if (isAtDoor(player)) {
+    civilian.pickedUp = false;
+    civilian.rescued = true;
+    player.carrying = false;
+  }
+}
+
+function isAtDoor(player) {
+  const half = PLAYER_SIZE / 2;
+  return player.x - half < DOOR.x + DOOR.w &&
+    player.y + half > DOOR.y && player.y - half < DOOR.y + DOOR.h;
+}
+
+function fireTaser(target) {
+  const { player } = game;
+  const range = distance(player, target);
+  if (player.stunned > 0 || player.taserCooldown > 0 || range === 0) return;
+  player.taserCooldown = TASER_COOLDOWN;
+  game.shots.push({
+    x: player.x,
+    y: player.y,
+    vx: ((target.x - player.x) / range) * TASER_SPEED,
+    vy: ((target.y - player.y) / range) * TASER_SPEED,
+  });
+}
+
+function isOnFloor(point) {
+  return point.x > FLOOR.x && point.x < FLOOR.x + FLOOR.w &&
+    point.y > FLOOR.y && point.y < FLOOR.y + FLOOR.h;
+}
+
+function moveShots(dt) {
+  game.shots = game.shots.filter((shot) => {
+    shot.x += shot.vx * dt;
+    shot.y += shot.vy * dt;
+    const hit = game.criminals.find((c) => overlaps(shot, TASER_SIZE, c, CRIMINAL_SIZE));
+    if (!hit) return isOnFloor(shot);
+    hit.health -= 1;
+    if (hit.health <= 0) game.criminals.splice(game.criminals.indexOf(hit), 1); // arrested
+    return false;
+  });
+}
+
+// Each criminal either chases a nearby player or damages the building.
+function updateCriminals(dt) {
+  const { player, building } = game;
+  for (const criminal of game.criminals) {
+    const range = distance(criminal, player);
+    criminal.chasing = range < CRIMINAL_DETECTION_RANGE;
+    if (!criminal.chasing) {
+      building.health = Math.max(0, building.health - criminal.damageRate * dt);
+      continue;
+    }
+    if (range > 0) {
+      const step = Math.min(CRIMINAL_SPEED * dt, range);
+      criminal.x += ((player.x - criminal.x) / range) * step;
+      criminal.y += ((player.y - criminal.y) / range) * step;
+    }
+    if (player.immune <= 0 && overlaps(criminal, CRIMINAL_SIZE, player, PLAYER_SIZE)) {
+      player.stunned = STUN_TIME;
+      player.immune = STUN_IMMUNITY;
+    }
+  }
+}
+
+function update(dt) {
+  for (const timer of ['taserCooldown', 'stunned', 'immune']) {
+    game.player[timer] = Math.max(0, game.player[timer] - dt);
+  }
+  movePlayer(dt);
+  updateCarriedCivilian();
+  moveShots(dt);
+  updateCriminals(dt);
+  if (game.building.health <= 0) gameOver();
+  else if (game.civilians.every((c) => c.rescued)) completeLevel();
+}
+
+function drawBuilding() {
+  ctx.fillStyle = '#6b4a3a';
+  ctx.fillRect(FLOOR.x - 12, FLOOR.y - 12, FLOOR.w + 24, FLOOR.h + 24);
+  ctx.fillStyle = '#d9d2c3';
+  ctx.fillRect(FLOOR.x, FLOOR.y, FLOOR.w, FLOOR.h);
+  ctx.strokeStyle = '#c9c1b0';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = FLOOR.x + 46; x < FLOOR.x + FLOOR.w; x += 46) {
+    ctx.moveTo(x, FLOOR.y);
+    ctx.lineTo(x, FLOOR.y + FLOOR.h);
+  }
+  for (let y = FLOOR.y + 51; y < FLOOR.y + FLOOR.h; y += 51) {
+    ctx.moveTo(FLOOR.x, y);
+    ctx.lineTo(FLOOR.x + FLOOR.w, y);
+  }
+  ctx.stroke();
+
+  ctx.fillStyle = '#2fa65a';
+  ctx.fillRect(DOOR.x, DOOR.y, DOOR.w, DOOR.h);
+  ctx.save();
+  ctx.translate(DOOR.x + DOOR.w / 2, DOOR.y + DOOR.h / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 16px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('EXIT', 0, 0);
+  ctx.restore();
+}
+
+function drawPlayer() {
+  const { x, y, stunned } = game.player;
+  const half = PLAYER_SIZE / 2;
+  ctx.fillStyle = '#2456c7';
+  ctx.fillRect(x - half, y - half, PLAYER_SIZE, PLAYER_SIZE);
+  ctx.fillStyle = '#f0c8a0';
+  ctx.fillRect(x - 8, y - 8, 16, 14);
+  ctx.fillStyle = '#12306f';
+  ctx.fillRect(x - 11, y - half, 22, 8);
+  ctx.fillStyle = '#ffd23f';
+  ctx.fillRect(x - 3, y - half + 2, 6, 4);
+  if (stunned > 0) {
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#b3202a';
+    ctx.fillText('STUNNED', x, y + half + 12);
+  }
+}
+
+function drawCriminal(criminal) {
+  const { x, y, health, chasing } = criminal;
+  const half = CRIMINAL_SIZE / 2;
+  ctx.fillStyle = '#2b2b2b';
+  ctx.fillRect(x - half, y - half, CRIMINAL_SIZE, CRIMINAL_SIZE);
+  ctx.fillStyle = '#f0c8a0';
+  ctx.fillRect(x - 8, y - 8, 16, 14);
+  ctx.fillStyle = '#b3202a';
+  ctx.fillRect(x - 11, y - half, 22, 7);
+  for (let i = 0; i < CRIMINAL_HEALTH; i++) {
+    ctx.fillStyle = i < health ? '#e5484d' : '#8a8478';
+    ctx.fillRect(x - 11 + i * 12, y - half - 8, 10, 4);
+  }
+
+  if (chasing) {
+    ctx.fillStyle = '#b3202a';
+    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', x, y - half - 20);
+    return;
+  }
+  // Swinging sledgehammer while wrecking the building.
+  ctx.save();
+  ctx.translate(x + half, y);
+  ctx.rotate(Math.sin(performance.now() / 120) * 0.6);
+  ctx.fillStyle = '#7a5230';
+  ctx.fillRect(0, -2, 16, 4);
+  ctx.fillStyle = '#5b6068';
+  ctx.fillRect(14, -7, 8, 14);
+  ctx.restore();
+}
+
+function drawCivilian(civilian) {
+  const { x, y } = civilian;
+  const half = CIVILIAN_SIZE / 2;
+  ctx.fillStyle = '#e08a2e';
+  ctx.fillRect(x - half, y - half, CIVILIAN_SIZE, CIVILIAN_SIZE);
+  ctx.fillStyle = '#f0c8a0';
+  ctx.fillRect(x - 7, y - 7, 14, 13);
+  ctx.fillStyle = '#5a3a1e';
+  ctx.fillRect(x - 9, y - half, 18, 6);
+  if (canPickUp(civilian)) {
+    ctx.strokeStyle = '#2fa65a';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x - half - 5, y - half - 5, CIVILIAN_SIZE + 10, CIVILIAN_SIZE + 10);
+  }
+}
+
+function drawShot(shot) {
+  ctx.fillStyle = '#0a7cff';
+  ctx.fillRect(shot.x - TASER_SIZE / 2, shot.y - TASER_SIZE / 2, TASER_SIZE, TASER_SIZE);
+}
+
+function drawHud() {
+  ctx.fillStyle = '#f2f2f2';
+  ctx.font = 'bold 20px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`Level ${game.level.number}`, 20, 30);
+
+  const { health, maxHealth } = game.building;
+  const bar = { x: 420, y: 18, w: 240, h: 24 };
+  const ratio = health / maxHealth;
+  ctx.textAlign = 'right';
+  ctx.fillText('Building', bar.x - 12, 30);
+  ctx.fillStyle = '#3a3f4c';
+  ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
+  ctx.fillStyle = ratio > 0.5 ? '#2fa65a' : ratio > 0.25 ? '#e0912f' : '#e5484d';
+  ctx.fillRect(bar.x, bar.y, bar.w * ratio, bar.h);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${Math.ceil(health)} / ${maxHealth}`, bar.x + bar.w / 2, 31);
+
+  ctx.fillStyle = '#f2f2f2';
+  ctx.font = 'bold 20px system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(`Rescued ${levelResult().saved} / ${game.level.civilianCount}`, 940, 30);
+}
+
+function draw() {
+  ctx.fillStyle = '#14171f';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawBuilding();
+  if (!game) return;
+  game.civilians.filter((c) => !c.rescued && !c.pickedUp).forEach(drawCivilian);
+  game.criminals.forEach(drawCriminal);
+  drawPlayer();
+  game.civilians.filter((c) => c.pickedUp).forEach(drawCivilian);
+  game.shots.forEach(drawShot);
+  drawHud();
+}
+
+let lastFrame = performance.now();
+function frame(now) {
+  // Cap the step so returning to a background tab doesn't cause a jump.
+  const dt = clamp((now - lastFrame) / 1000, 0, 0.05);
+  lastFrame = now;
+  if (playing) update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+window.addEventListener('keydown', (event) => {
+  if (!MOVE_KEYS[event.code] || event.ctrlKey || event.metaKey || event.altKey) return;
+  heldKeys.add(event.code);
+  event.preventDefault(); // arrow keys would scroll the page
+});
+window.addEventListener('keyup', (event) => heldKeys.delete(event.code));
+window.addEventListener('blur', () => heldKeys.clear());
+
+// The canvas can be scaled down by CSS, so convert to canvas coordinates.
+function mousePosition(event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) * canvas.width) / rect.width,
+    y: ((event.clientY - rect.top) * canvas.height) / rect.height,
+  };
+}
+
+canvas.addEventListener('mousedown', (event) => {
+  if (!playing || event.button !== 0) return;
+  const point = mousePosition(event);
+  if (!pickUpCivilianAt(point)) fireTaser(point);
+});
+
+overlayButton.addEventListener('click', () => {
+  // Ignore clicks meant for the game that land just as the screen appears.
+  if (performance.now() - overlayShownAt > 500) overlayAction();
+});
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -12,6 +12,8 @@ A browser-based action game where you play as a police officer arresting crimina
 
 Open [`src/index.html`](src/index.html) in a browser. There is nothing to build or install. On a phone, open the hosted game and turn the phone sideways for the biggest view.
 
+The first version is kept in [`src/v1.html`](src/v1.html) for comparison. It is an exact copy of the game at tag `v1.0` and needs a keyboard and mouse.
+
 | | Computer | Phone |
 |---|---|---|
 | **Move and climb ladders** | WASD or arrow keys | Left stick |
