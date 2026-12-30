@@ -17,3 +17,5 @@
 | D-13 | 2026-12-29 | Being caught stuns the player for 0.6 seconds | D-6 says criminals attack, but the spec did not define the attack. Added in v1 and kept | AI: Claude (not yet reviewed by George) | In effect | v1 build |
 | D-14 | 2026-12-29 | Three criminal types, two power-ups and points | George asked for better gameplay without naming features; these add variety and rewards without new controls | AI: Claude (not yet reviewed by George) | In effect | v2 build |
 | D-15 | 2026-12-29 | All graphics are drawn in code as pixel art | Keeps the single file with no dependencies (D-7) | AI: Claude (not yet reviewed by George) | In effect | v2 build |
+| D-16 | 2026-12-30 | Publish v1.0 on `main` as its own file, next to the current game | George asked for it | Person: George | In effect | Request after v2 |
+| D-17 | 2026-12-30 | Name the file `src/v1.html` and keep it an exact copy of tag v1.0 | Keeps game code in `src/`, leaves the current game's address alone, and keeps the comparison faithful | AI: Claude (not yet reviewed by George) | In effect | Request after v2 |
